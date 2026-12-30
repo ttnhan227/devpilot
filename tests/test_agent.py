@@ -82,7 +82,6 @@ class _ScriptedLLMClient:
         system_prompt: str,
     ) -> AgentTurnResult:
         self.received_messages.append([m.model_copy(deep=True) for m in messages])
-        assert tools, "Expected non-empty tool definitions"
         assert system_prompt
         if not self._turns:
             raise AssertionError("Scripted LLMClient ran out of turns")

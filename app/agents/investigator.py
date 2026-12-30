@@ -308,6 +308,48 @@ class InvestigationAgent:
                 model=turn.model,
             )
 
+        # Step budget reached after gathering evidence: force one tool-free synthesis turn
+        # so the user gets a grounded answer instead of throwing away all tool results.
+        if tool_trace:
+            synthesis_messages = [
+                *messages,
+                AgentMessage(
+                    role="user",
+                    content=(
+                        "You have reached the tool step limit. Do NOT request more tools. "
+                        "Synthesize your best grounded JSON answer now using ONLY the tool "
+                        "outputs already gathered above."
+                    ),
+                ),
+            ]
+            try:
+                synthesis_turn = await self.llm_client.run_tool_turn(
+                    messages=synthesis_messages,
+                    tools=[],
+                    system_prompt=AGENT_SYSTEM_PROMPT,
+                )
+                last_provider = synthesis_turn.provider
+                last_model = synthesis_turn.model
+                if synthesis_turn.final_text and synthesis_turn.final_text.strip():
+                    structured = _parse_final_answer(synthesis_turn.final_text)
+                    record_steps_used(budget)
+                    self.conversation_store.append_exchange(
+                        conversation_id=cid,
+                        user_question=question,
+                        assistant_answer=structured.answer,
+                    )
+                    return InvestigateResponse(
+                        **structured.model_dump(),
+                        conversation_id=cid,
+                        tool_trace=tool_trace,
+                        steps_used=budget,
+                        stopped_reason="max_steps_reached",
+                        provider=last_provider,
+                        model=last_model,
+                    )
+            except Exception:
+                pass
+
         record_steps_used(budget)
         partial = _build_partial_response(
             conversation_id=cid,
