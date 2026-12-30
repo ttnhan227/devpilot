@@ -107,7 +107,7 @@ def test_select_workspace_blocks_external_and_traversal_paths(
     manager = WorkspaceManager(initial_workspace=alpha, base_dir=base_dir)
     app.dependency_overrides[get_workspace_manager] = lambda: manager
 
-    for forbidden in ("../outside", str(outside), str(base_dir), str(Path("C:/Windows"))):
+    for forbidden in ("../outside", str(outside), str(base_dir), str(Path(tmp_path.anchor))):
         resp = client.post("/api/v1/workspaces/select", json={"workspace": forbidden})
         assert resp.status_code == 403, f"Expected 403 for {forbidden}, got {resp.status_code}"
         assert resp.json()["error"] == "workspace_not_allowed"
