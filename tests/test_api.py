@@ -44,11 +44,11 @@ def test_health_endpoint(client: TestClient) -> None:
     response = client.get("/health")
 
     assert response.status_code == 200
-    assert response.json() == {
-        "status": "ok",
-        "provider": "gemini",
-        "model": "gemini-2.5-flash",
-    }
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["provider"] == "gemini"
+    assert body["model"] == "gemini-2.5-flash"
+    assert isinstance(body["active_workspace"], str) and body["active_workspace"]
 
 
 def test_get_llm_client_selects_expected_provider_implementation() -> None:

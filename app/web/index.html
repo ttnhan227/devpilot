@@ -1,0 +1,396 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>DevPilot Workbench</title>
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a href="#workbench-main" class="skip-link">Skip to workbench</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <h1 class="brand-title">DevPilot</h1>
+        <span class="pill pill-neutral mono">v1.0.0</span>
+        <span id="health-pill" class="pill pill-neutral mono" aria-live="polite">Checking /health...</span>
+      </div>
+      <nav aria-label="Workbench utilities" class="topbar-actions">
+        <div class="workspace-picker">
+          <label for="workspace-select">Workspace</label>
+          <select id="workspace-select" class="mono" aria-label="Active workspace">
+            <option value="">Loading...</option>
+          </select>
+        </div>
+        <a href="/docs" class="btn btn-ghost">Swagger UI (/docs)</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="workbench-main" class="container" tabindex="-1">
+    <div id="error-banner" class="error-banner" role="alert" hidden>
+      <div class="error-banner-body">
+        <strong id="error-code" class="mono"></strong>
+        <p id="error-detail"></p>
+      </div>
+      <button type="button" id="error-dismiss" class="btn btn-ghost btn-sm" aria-label="Dismiss error">Dismiss</button>
+    </div>
+
+    <div class="tablist" role="tablist" aria-label="DevPilot Workbench">
+      <button type="button" role="tab" id="tab-overview" class="tab-btn" aria-selected="true" tabindex="0" data-panel="panel-overview">Overview</button>
+      <button type="button" role="tab" id="tab-investigate" class="tab-btn" aria-selected="false" tabindex="-1" data-panel="panel-investigate">Investigate</button>
+      <button type="button" role="tab" id="tab-ask" class="tab-btn" aria-selected="false" tabindex="-1" data-panel="panel-ask">Ask + RAG</button>
+      <button type="button" role="tab" id="tab-traces" class="tab-btn" aria-selected="false" tabindex="-1" data-panel="panel-traces">Traces</button>
+      <button type="button" role="tab" id="tab-evals" class="tab-btn" aria-selected="false" tabindex="-1" data-panel="panel-evals">Evaluations</button>
+    </div>
+
+    <!-- 0. Overview (Default Bento Command Dashboard) -->
+    <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="panel">
+      <div class="bento-grid">
+        <!-- Hero & Stack Card -->
+        <article class="card bento-hero">
+          <div class="card-head">
+            <div class="hero-title-row">
+              <h2 id="ov-name" class="hero-title">Scanning workspace...</h2>
+              <span id="ov-branch" class="pill pill-indigo mono" hidden></span>
+            </div>
+            <button type="button" id="ov-refresh" class="btn btn-ghost btn-sm">Rescan</button>
+          </div>
+          <p id="ov-path" class="muted mono path-line"></p>
+          <p id="ov-summary" class="hero-summary">Loading repository report...</p>
+
+          <div id="ov-stats" class="stat-strip"></div>
+
+          <div class="meta-columns">
+            <div class="stack-xs">
+              <span class="meta-label">Technologies</span>
+              <div id="ov-techs" class="pill-row balanced-pills"></div>
+            </div>
+            <div class="stack-xs">
+              <span class="meta-label">Integrations &amp; Tooling</span>
+              <div id="ov-integrations" class="pill-row balanced-pills"></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- AI Assistant Quick-Launch & Smart Suggestions -->
+        <article class="card bento-launch">
+          <div class="card-head">
+            <h2>Quick Investigate</h2>
+            <span class="pill pill-indigo mono">Agent</span>
+          </div>
+          <p class="muted">Launch a multi-step investigation or pick a suggestion tailored to this repository.</p>
+          <form id="ov-quick-form" class="inline-form">
+            <div class="field grow">
+              <label for="ov-quick-input" class="visually-hidden">Ask a question about this workspace</label>
+              <input id="ov-quick-input" type="text" placeholder="Ask DevPilot to investigate this repo..." required>
+            </div>
+            <button type="submit" class="btn btn-primary">Investigate</button>
+          </form>
+          <div id="ov-prompts" class="prompt-list"></div>
+        </article>
+
+        <!-- Actionable Findings & Health Report -->
+        <article class="card bento-findings">
+          <div class="card-head">
+            <h2>Actionable Findings</h2>
+            <span id="ov-findings-count" class="pill mono">0</span>
+          </div>
+          <div id="ov-findings" class="findings-list">
+            <p class="empty-state">Scanning for large files, TODO/FIXME hotspots, and repo hygiene...</p>
+          </div>
+        </article>
+
+        <!-- Code Explorer & File Preview -->
+        <article class="card bento-explorer">
+          <div class="card-head">
+            <h2>Code Explorer</h2>
+            <div class="explorer-head-actions">
+              <span id="ex-current-path" class="muted mono">Select a file</span>
+              <button type="button" id="ex-review-btn" class="btn btn-secondary btn-sm" disabled>Explain / Review File</button>
+            </div>
+          </div>
+          <div class="explorer-layout">
+            <div class="explorer-sidebar">
+              <div class="field">
+                <label for="ex-filter" class="visually-hidden">Filter workspace files</label>
+                <input id="ex-filter" type="text" class="mono" placeholder="Filter files (e.g. *.py)...">
+              </div>
+              <div id="ex-file-list" class="file-list" role="list"></div>
+            </div>
+            <div class="explorer-viewer">
+              <div id="ex-code" class="code-viewer">
+                <p class="empty-state">Click any file on the left to inspect its source lines safely.</p>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- System Cards Row -->
+        <article class="card bento-sys">
+          <div class="card-head">
+            <h3>Active Model &amp; Provider</h3>
+            <span id="sys-key-pill" class="pill mono">...</span>
+          </div>
+          <dl id="sys-model-dl" class="kv-list"></dl>
+        </article>
+
+        <article class="card bento-sys">
+          <div class="card-head">
+            <h3>Security &amp; Sandbox</h3>
+            <span class="pill pill-ok mono">Enforced</span>
+          </div>
+          <ul id="sys-security-list" class="guardrail-list"></ul>
+        </article>
+
+        <article class="card bento-sys">
+          <div class="card-head">
+            <h3>Recent Activity</h3>
+            <button type="button" id="ov-view-traces" class="btn btn-ghost btn-sm">All Traces</button>
+          </div>
+          <div id="sys-recent-traces" class="stack-xs">
+            <p class="empty-state">No API traces recorded yet.</p>
+          </div>
+        </article>
+      </div>
+    </section>
+
+    <!-- 1. Investigate Tab -->
+    <section id="panel-investigate" role="tabpanel" aria-labelledby="tab-investigate" class="panel" hidden>
+      <div class="panel-grid">
+        <form id="investigate-form" class="card form-stack">
+          <h2>Agent Investigation</h2>
+          <p class="muted">Run a bounded multi-step ReAct loop with tool permission narrowing and conversation state.</p>
+
+          <div class="field">
+            <label for="inv-question">Question</label>
+            <textarea id="inv-question" rows="4" required placeholder="Inspect this repository and summarize how structured output validation works."></textarea>
+          </div>
+
+          <div class="row-2">
+            <div class="field">
+              <label for="inv-conversation-id">Conversation ID (optional)</label>
+              <div class="input-inline">
+                <input id="inv-conversation-id" type="text" class="mono" placeholder="Auto-created on first turn">
+                <button type="button" id="inv-new-conv" class="btn btn-ghost btn-sm">New</button>
+              </div>
+            </div>
+            <div class="field">
+              <label for="inv-max-steps">Max Steps (1-10)</label>
+              <select id="inv-max-steps">
+                <option value="1">1</option>
+                <option value="2">2</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5" selected>5 (default)</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+                <option value="9">9</option>
+                <option value="10">10 (hard cap)</option>
+              </select>
+            </div>
+          </div>
+
+          <fieldset class="tool-fieldset">
+            <legend>Allowed Tools (narrowing subset)</legend>
+            <div class="checkbox-grid">
+              <label class="check-item"><input type="checkbox" name="allowed_tools" value="project_overview" checked> <span class="mono">project_overview</span></label>
+              <label class="check-item"><input type="checkbox" name="allowed_tools" value="list_files" checked> <span class="mono">list_files</span></label>
+              <label class="check-item"><input type="checkbox" name="allowed_tools" value="read_file" checked> <span class="mono">read_file</span></label>
+              <label class="check-item"><input type="checkbox" name="allowed_tools" value="search_code" checked> <span class="mono">search_code</span></label>
+              <label class="check-item"><input type="checkbox" name="allowed_tools" value="search_docs" checked> <span class="mono">search_docs</span></label>
+            </div>
+          </fieldset>
+
+          <div class="form-actions">
+            <button type="submit" id="inv-submit" class="btn btn-primary">Run Investigation</button>
+            <span id="inv-spinner" class="spinner" hidden aria-hidden="true"></span>
+            <span id="inv-status" class="muted mono"></span>
+          </div>
+        </form>
+
+        <div class="card result-card">
+          <h2>Investigation Result</h2>
+          <div id="inv-result" class="result-body">
+            <p class="empty-state">Submit a question to inspect the codebase and view the step-by-step tool trace.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 2. Ask + RAG Tab -->
+    <section id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" class="panel" hidden>
+      <div class="panel-grid">
+        <div class="stack">
+          <form id="ask-form" class="card form-stack">
+            <h2>Ask DevPilot</h2>
+            <p class="muted">Strictly schema-validated Q&amp;A with optional RAG retrieval and line-bounded citations.</p>
+
+            <div class="field">
+              <label for="ask-question">Question</label>
+              <textarea id="ask-question" rows="3" required placeholder="How does DevPilot avoid duplicate chunks when re-indexing?"></textarea>
+            </div>
+
+            <div class="field">
+              <label for="ask-context">Project Context (optional)</label>
+              <textarea id="ask-context" rows="2" placeholder="Optional code snippet, stack, or notes"></textarea>
+            </div>
+
+            <div class="row-2 align-end">
+              <label class="check-item">
+                <input id="ask-use-rag" type="checkbox">
+                <span>Use RAG grounding</span>
+              </label>
+              <div class="field">
+                <label for="ask-top-k">Top-K Chunks (1-20)</label>
+                <input id="ask-top-k" type="number" min="1" max="20" value="4">
+              </div>
+            </div>
+
+            <div class="form-actions">
+              <button type="submit" id="ask-submit" class="btn btn-primary">Ask DevPilot</button>
+              <span id="ask-spinner" class="spinner" hidden aria-hidden="true"></span>
+              <span id="ask-status" class="muted mono"></span>
+            </div>
+          </form>
+
+          <details class="card disclosure" open>
+            <summary class="disclosure-summary">Ingest &amp; Semantic Search</summary>
+            <div class="disclosure-body stack">
+              <form id="ingest-form" class="inline-form">
+                <div class="field grow">
+                  <label for="ingest-dir">Directory to Ingest</label>
+                  <input id="ingest-dir" type="text" class="mono" value="docs" required>
+                </div>
+                <button type="submit" id="ingest-submit" class="btn btn-secondary">Ingest</button>
+              </form>
+              <div id="ingest-result" class="mono muted"></div>
+
+              <form id="search-form" class="inline-form">
+                <div class="field grow">
+                  <label for="search-query">Quick Semantic Search</label>
+                  <input id="search-query" type="text" placeholder="pgvector cosine distance" required>
+                </div>
+                <button type="submit" id="search-submit" class="btn btn-secondary">Search</button>
+              </form>
+              <div id="search-results" class="stack-sm"></div>
+            </div>
+          </details>
+        </div>
+
+        <div class="card result-card">
+          <h2>Structured Answer</h2>
+          <div id="ask-result" class="result-body">
+            <p class="empty-state">Ask a question to inspect validated key points, next actions, and RAG citations.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Traces Tab -->
+    <section id="panel-traces" role="tabpanel" aria-labelledby="tab-traces" class="panel" hidden>
+      <div class="stack">
+        <div class="toolbar">
+          <h2>Execution Traces &amp; Reliability</h2>
+          <button type="button" id="traces-refresh" class="btn btn-secondary">Refresh Traces</button>
+        </div>
+
+        <div id="traces-kpis" class="kpi-grid"></div>
+        <div id="traces-tool-counts" class="pill-row"></div>
+
+        <div class="panel-grid traces-layout">
+          <div class="card">
+            <h3>Recent Requests</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <caption class="visually-hidden">Recent DevPilot API execution traces</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Trace ID</th>
+                    <th scope="col">Endpoint</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Duration</th>
+                    <th scope="col">Tools</th>
+                    <th scope="col">Action</th>
+                  </tr>
+                </thead>
+                <tbody id="traces-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Span Breakdown</h3>
+            <div id="trace-detail" class="result-body">
+              <p class="empty-state">Select a trace row or click an X-Trace-Id pill to inspect ordered llm, tool, and rag spans.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Evaluations Tab -->
+    <section id="panel-evals" role="tabpanel" aria-labelledby="tab-evals" class="panel" hidden>
+      <div class="stack">
+        <form id="eval-form" class="card inline-form">
+          <div class="field grow">
+            <label for="eval-mode">Evaluation Mode</label>
+            <select id="eval-mode">
+              <option value="offline" selected>Offline — Zero API Key (Deterministic)</option>
+              <option value="live">Live — Configured Provider (.env)</option>
+            </select>
+          </div>
+          <div class="form-actions">
+            <button type="submit" id="eval-submit" class="btn btn-primary">Run Evaluation</button>
+            <span id="eval-spinner" class="spinner" hidden aria-hidden="true"></span>
+          </div>
+        </form>
+
+        <div id="eval-kpis" class="kpi-grid"></div>
+
+        <div id="eval-tables" class="stack" hidden>
+          <div class="card">
+            <h3>Category Average Metrics</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <caption class="visually-hidden">Average evaluation metrics by category</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Category</th>
+                    <th scope="col">Metric</th>
+                    <th scope="col">Score</th>
+                  </tr>
+                </thead>
+                <tbody id="eval-cat-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="card">
+            <h3>Golden Dataset Results</h3>
+            <div class="table-wrap">
+              <table class="data-table">
+                <caption class="visually-hidden">Per-case evaluation results</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Case ID</th>
+                    <th scope="col">Category</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Metrics</th>
+                    <th scope="col">Notes</th>
+                  </tr>
+                </thead>
+                <tbody id="eval-cases-tbody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

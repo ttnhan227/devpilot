@@ -1,10 +1,12 @@
-"""FastAPI application entry point for DevPilot with X-Trace-Id correlation middleware."""
+"""FastAPI application entry point for DevPilot with X-Trace-Id middleware and Web UI mount."""
 
-import time
 from collections.abc import Awaitable, Callable
+from pathlib import Path
+import time
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.routes import router
 from app.api.schemas import ErrorResponse
@@ -17,7 +19,10 @@ from app.core.tracing import (
     record_error_code,
     start_trace,
 )
+from app.core.workspaces import WorkspaceNotAllowedError, WorkspaceNotFoundError
 from app.services.llm_client import LLMError
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
 
 
 def _resolve_trace_store(application: FastAPI) -> TraceStore:
@@ -26,6 +31,13 @@ def _resolve_trace_store(application: FastAPI) -> TraceStore:
     if override is not None:
         return override()
     return get_trace_store(get_settings())
+
+
+def _should_record_trace(path: str) -> bool:
+    """Skip trace storage for trace-viewer and static workbench asset requests."""
+    if path in {"/", "/favicon.ico"}:
+        return False
+    return not (path.startswith("/static/") or path.startswith("/api/v1/traces"))
 
 
 def create_app() -> FastAPI:
@@ -58,7 +70,7 @@ def create_app() -> FastAPI:
         finally:
             duration_ms = (time.perf_counter() - started) * 1000.0
             end_trace(token)
-            if not request.url.path.startswith("/api/v1/traces"):
+            if _should_record_trace(request.url.path):
                 status_label = "error" if status_code >= 400 else "ok"
                 trace_store = _resolve_trace_store(application)
                 trace_store.add(active.to_model(duration_ms=duration_ms, status=status_label))
@@ -69,7 +81,37 @@ def create_app() -> FastAPI:
         body = ErrorResponse(error=exc.error_code, detail=exc.detail)
         return JSONResponse(status_code=exc.status_code, content=body.model_dump())
 
+    @application.exception_handler(WorkspaceNotAllowedError)
+    async def handle_workspace_not_allowed(
+        _request: Request,
+        exc: WorkspaceNotAllowedError,
+    ) -> JSONResponse:
+        record_error_code("workspace_not_allowed")
+        body = ErrorResponse(error="workspace_not_allowed", detail=str(exc))
+        return JSONResponse(status_code=403, content=body.model_dump())
+
+    @application.exception_handler(WorkspaceNotFoundError)
+    async def handle_workspace_not_found(
+        _request: Request,
+        exc: WorkspaceNotFoundError,
+    ) -> JSONResponse:
+        record_error_code("workspace_not_found")
+        body = ErrorResponse(error="workspace_not_found", detail=str(exc))
+        return JSONResponse(status_code=400, content=body.model_dump())
+
     application.include_router(router)
+
+    if WEB_DIR.is_dir():
+        application.mount("/static", StaticFiles(directory=str(WEB_DIR)), name="static")
+
+        @application.get("/", include_in_schema=False)
+        async def workbench_index() -> FileResponse:
+            return FileResponse(
+                WEB_DIR / "index.html",
+                media_type="text/html; charset=utf-8",
+                headers={"X-Content-Type-Options": "nosniff"},
+            )
+
     return application
 
 

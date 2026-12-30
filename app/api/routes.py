@@ -1,4 +1,6 @@
-"""FastAPI route definitions for DevPilot (Day 1 + Day 2 RAG + Day 4 Agents)."""
+"""FastAPI route definitions for DevPilot."""
+
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -14,6 +16,7 @@ from app.api.schemas import (
     ConversationHistoryResponse,
     ConversationTurnResponse,
     ErrorResponse,
+    EvalRunRequest,
     HealthResponse,
     IngestRequest,
     IngestResponse,
@@ -22,9 +25,17 @@ from app.api.schemas import (
     SearchRequest,
     SearchResponse,
     SearchResultItem,
+    WorkspaceItem,
+    WorkspaceListResponse,
+    WorkspaceReportResponse,
+    WorkspaceSelectRequest,
 )
 from app.core.config import Settings, get_settings
 from app.core.tracing import RequestTrace, TraceStore, TraceSummaryResponse, get_trace_store
+from app.core.workspaces import WorkspaceManager, get_workspace_manager
+from app.evals import EvalReport, EvaluationRunner
+from app.mcp.inspector import inspect_workspace
+from app.mcp.tools import ListFilesResult, ReadFileResult, ToolSecurityError, WorkspaceToolbox
 from app.retrieval import RAGService, get_rag_service
 from app.services import LLMClient, get_llm_client
 
@@ -32,12 +43,16 @@ router = APIRouter()
 
 
 @router.get("/health", response_model=HealthResponse, tags=["system"])
-async def health(settings: Settings = Depends(get_settings)) -> HealthResponse:
-    """Report service health and active LLM provider configuration."""
+async def health(
+    settings: Settings = Depends(get_settings),
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> HealthResponse:
+    """Report service health, active LLM provider configuration, and active workspace."""
     return HealthResponse(
         status="ok",
         provider=settings.llm_provider,
         model=settings.llm_model,
+        active_workspace=workspace_manager.active_workspace.name,
     )
 
 
@@ -84,11 +99,18 @@ async def ask(
 async def ingest(
     payload: IngestRequest,
     rag_service: RAGService = Depends(get_rag_service),
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
 ) -> IngestResponse:
     """Chunk, embed, and upsert UTF-8 files from a local directory into the vector store."""
+    raw_dir = Path(payload.directory)
+    target_dir = (
+        str(raw_dir)
+        if raw_dir.is_absolute()
+        else str((workspace_manager.active_workspace / raw_dir).resolve())
+    )
     try:
         return await rag_service.ingest_directory(
-            directory=payload.directory,
+            directory=target_dir,
             extensions=payload.extensions,
         )
     except ValueError as exc:
@@ -214,3 +236,133 @@ async def get_trace(
     if trace is None:
         raise HTTPException(status_code=404, detail=f"Trace '{trace_id}' not found.")
     return trace
+
+
+@router.post(
+    "/api/v1/evals/run",
+    response_model=EvalReport,
+    tags=["evaluations"],
+    responses={
+        502: {"model": ErrorResponse, "description": "Malformed LLM response or upstream error."},
+        503: {"model": ErrorResponse, "description": "LLM API key is not configured (live mode)."},
+        504: {"model": ErrorResponse, "description": "LLM request timed out."},
+    },
+)
+async def run_evaluations(
+    payload: EvalRunRequest,
+    settings: Settings = Depends(get_settings),
+) -> EvalReport:
+    """Run DevPilot's golden evaluation dataset in offline or live mode."""
+    runner = EvaluationRunner(
+        workspace_root=settings.resolved_workspace_root,
+        settings=settings,
+    )
+    return await runner.run(mode=payload.mode)
+
+
+def _workspace_list_response(manager: WorkspaceManager) -> WorkspaceListResponse:
+    return WorkspaceListResponse(
+        base_dir=str(manager.base_dir),
+        active_workspace=str(manager.active_workspace),
+        workspaces=[
+            WorkspaceItem(
+                name=item.name,
+                path=item.path,
+                is_git_repo=item.is_git_repo,
+                active=item.active,
+            )
+            for item in manager.list_workspaces()
+        ],
+    )
+
+
+@router.get(
+    "/api/v1/workspaces",
+    response_model=WorkspaceListResponse,
+    tags=["workspaces"],
+)
+async def list_workspaces(
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> WorkspaceListResponse:
+    """List selectable sibling workspaces under WORKSPACES_BASE_DIR."""
+    return _workspace_list_response(workspace_manager)
+
+
+@router.post(
+    "/api/v1/workspaces/select",
+    response_model=WorkspaceListResponse,
+    tags=["workspaces"],
+    responses={
+        400: {"model": ErrorResponse, "description": "Workspace directory does not exist."},
+        403: {"model": ErrorResponse, "description": "Workspace escapes allowed base directory."},
+    },
+)
+async def select_workspace(
+    payload: WorkspaceSelectRequest,
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> WorkspaceListResponse:
+    """Switch the active workspace root dynamically after strict boundary validation."""
+    workspace_manager.select_workspace(payload.workspace)
+    return _workspace_list_response(workspace_manager)
+
+
+@router.get(
+    "/api/v1/workspaces/report",
+    response_model=WorkspaceReportResponse,
+    tags=["workspaces"],
+)
+async def workspace_report(
+    settings: Settings = Depends(get_settings),
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> WorkspaceReportResponse:
+    """Auto-scan the active workspace deterministically (zero LLM or shell calls)."""
+    return inspect_workspace(workspace_manager.active_workspace, settings)
+
+
+@router.get(
+    "/api/v1/workspaces/files",
+    response_model=ListFilesResult,
+    tags=["workspaces"],
+)
+async def workspace_files(
+    pattern: str = Query(default="*"),
+    settings: Settings = Depends(get_settings),
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> ListFilesResult:
+    """List non-ignored, non-sensitive files in the active workspace matching pattern."""
+    toolbox = WorkspaceToolbox(
+        workspace_manager.active_workspace,
+        max_file_bytes=settings.mcp_max_file_bytes,
+        max_search_results=settings.mcp_max_search_results,
+    )
+    return toolbox.list_files(pattern=pattern)
+
+
+@router.get(
+    "/api/v1/workspaces/file",
+    response_model=ReadFileResult,
+    tags=["workspaces"],
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid file path, line range, or binary file."},
+        403: {"model": ErrorResponse, "description": "Path escapes workspace or targets a secret file."},
+    },
+)
+async def workspace_file(
+    path: str = Query(..., min_length=1),
+    start_line: int = Query(default=1, ge=1),
+    end_line: int = Query(default=200, ge=1),
+    settings: Settings = Depends(get_settings),
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> ReadFileResult:
+    """Read a bounded UTF-8 line range from an allowed file in the active workspace."""
+    toolbox = WorkspaceToolbox(
+        workspace_manager.active_workspace,
+        max_file_bytes=settings.mcp_max_file_bytes,
+        max_search_results=settings.mcp_max_search_results,
+    )
+    try:
+        return toolbox.read_file(path=path, start_line=start_line, end_line=end_line)
+    except ToolSecurityError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc

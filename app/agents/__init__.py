@@ -9,6 +9,7 @@ from app.agents.memory import ConversationSession, ConversationStore, Conversati
 from app.agents.permissions import ToolPermissionError, ToolPermissionPolicy
 from app.agents.tool_registry import ToolExecutionOutcome, ToolRegistry
 from app.core.config import Settings, get_settings
+from app.core.workspaces import WorkspaceManager, get_workspace_manager
 from app.mcp.tools import WorkspaceToolbox
 from app.retrieval import RAGService, get_rag_service
 from app.services import LLMClient, get_llm_client
@@ -29,11 +30,12 @@ def get_conversation_store(
 
 def get_tool_registry(
     settings: Settings = Depends(get_settings),
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
     rag_service: RAGService = Depends(get_rag_service),
 ) -> ToolRegistry:
     """FastAPI dependency wiring WorkspaceToolbox, RAGService, permissions, and timeout."""
     toolbox = WorkspaceToolbox(
-        settings.resolved_workspace_root,
+        workspace_manager.active_workspace,
         max_file_bytes=settings.mcp_max_file_bytes,
         max_search_results=settings.mcp_max_search_results,
     )

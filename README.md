@@ -46,6 +46,7 @@ For the full multi-step `POST /api/v1/investigate` sequence diagram, see [docs/a
 | `GET` | `/api/v1/conversations/{conversation_id}` | Retrieve persisted turns for a multi-turn investigation (`404` if missing) |
 | `GET` | `/api/v1/traces` | Recent traces and aggregate counters (`total_requests`, `error_count`, tool counts/errors) |
 | `GET` | `/api/v1/traces/{trace_id}` | Full ordered `llm` / `tool` / `rag` span breakdown (`404` if missing) |
+| `POST` | `/api/v1/evals/run` | Trigger deterministic `offline` or `live` evaluation suite and return `EvalReport` |
 
 ## MCP Read-Only Tools (`python -m app.mcp.server`)
 
@@ -76,13 +77,14 @@ docker compose up -d
 
 Then uncomment `DATABASE_URL=postgresql://devpilot:devpilot@localhost:5433/devpilot` in `.env`.
 
-### 3. Run the FastAPI Server
+### 3. Run the FastAPI Server & Built-In Workbench UI
 
 ```powershell
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
 ```
 
-Interactive OpenAPI documentation is available at `http://127.0.0.1:8000/docs`.
+- **DevPilot Workbench UI (dark mode, zero build step):** `http://127.0.0.1:8000/` (Investigate, Ask + RAG, Traces, and Offline/Live Evaluations)
+- **Interactive OpenAPI / Swagger UI:** `http://127.0.0.1:8000/docs`
 
 ### 4. Run the Runnable 6-Step Demo
 
@@ -152,12 +154,16 @@ devpilot/
 │   │   ├── tool_registry.py   # Canonical schemas, timeouts & safe execution
 │   │   ├── memory.py          # Bounded in-memory ConversationStore
 │   │   └── investigator.py    # Bounded multi-step InvestigationAgent loop
-│   └── evals/
-│       ├── schemas.py         # EvalCase, EvalCaseResult, EvalReport models
-│       ├── dataset.json       # 12 golden cases (retrieval, tool_use, grounding)
-│       ├── metrics.py         # Recall@K, MRR, tool accuracy & grounding checks
-│       ├── runner.py          # Offline deterministic + live EvaluationRunner
-│       └── __main__.py        # CLI entry point (python -m app.evals)
+│   ├── evals/
+│   │   ├── schemas.py         # EvalCase, EvalCaseResult, EvalReport models
+│   │   ├── dataset.json       # 12 golden cases (retrieval, tool_use, grounding)
+│   │   ├── metrics.py         # Recall@K, MRR, tool accuracy & grounding checks
+│   │   ├── runner.py          # Offline deterministic + live EvaluationRunner
+│   │   └── __main__.py        # CLI entry point (python -m app.evals)
+│   └── web/
+│       ├── index.html         # Dark-mode DevPilot Workbench UI (served at /)
+│       ├── styles.css         # Restrained dark workbench styles (/static/styles.css)
+│       └── app.js             # XSS-safe vanilla ES2022 client (/static/app.js)
 ├── docs/
 │   ├── architecture.md        # System overview & Mermaid sequence diagram
 │   ├── day1-architecture.md   # Day 1 structured output note
@@ -175,7 +181,8 @@ devpilot/
 │   ├── test_agent.py          # Day 4 tool-calling loop, recovery & memory tests
 │   ├── test_reliability.py    # Day 5 retries, permissions, budgets, timeouts & tracing tests
 │   ├── test_evals.py          # Day 6 metric math, failure detection & offline runner tests
-│   └── test_demo.py           # Day 7 demo script smoke test
+│   ├── test_demo.py           # Day 7 demo script smoke test
+│   └── test_web_ui.py         # Built-in Workbench UI, /api/v1/evals/run & XSS-sink tests
 ├── docker-compose.yml         # Local pgvector/pgvector:pg16 (host port 5433)
 ├── .env.example
 ├── .gitignore

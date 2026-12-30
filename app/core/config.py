@@ -44,6 +44,7 @@ class Settings(BaseSettings):
 
     # Day 3 — MCP read-only workspace tools
     workspace_root: str = "."
+    workspaces_base_dir: str | None = None
     mcp_max_file_bytes: int = Field(default=65536, gt=0)
     mcp_max_search_results: int = Field(default=50, gt=0)
 
@@ -98,6 +99,13 @@ class Settings(BaseSettings):
     def resolved_workspace_root(self) -> Path:
         """Return the resolved absolute path of the sandboxed MCP workspace root."""
         return Path(self.workspace_root).resolve()
+
+    @property
+    def resolved_workspaces_base_dir(self) -> Path:
+        """Return the base directory containing selectable sibling workspaces."""
+        if self.workspaces_base_dir and self.workspaces_base_dir.strip():
+            return Path(self.workspaces_base_dir.strip()).resolve()
+        return self.resolved_workspace_root.parent
 
     @property
     def parsed_agent_allowed_tools(self) -> frozenset[str] | None:

@@ -13,6 +13,7 @@ class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
     provider: str
     model: str
+    active_workspace: str = ""
 
 
 class Citation(BaseModel):
@@ -230,3 +231,101 @@ class ConversationHistoryResponse(BaseModel):
     messages: list[ConversationTurnResponse]
     created_at: str
     updated_at: str
+
+
+class EvalRunRequest(BaseModel):
+    """Request payload for POST /api/v1/evals/run."""
+
+    mode: Literal["offline", "live"] = Field(
+        default="offline",
+        description="Run deterministic offline evals (default) or live provider evals.",
+    )
+
+
+class WorkspaceItem(BaseModel):
+    """Single selectable workspace entry returned by GET /api/v1/workspaces."""
+
+    name: str
+    path: str
+    is_git_repo: bool
+    active: bool
+
+
+class WorkspaceListResponse(BaseModel):
+    """Response payload for workspace listing and selection endpoints."""
+
+    base_dir: str
+    active_workspace: str
+    workspaces: list[WorkspaceItem]
+
+
+class WorkspaceSelectRequest(BaseModel):
+    """Request payload for POST /api/v1/workspaces/select."""
+
+    workspace: str = Field(
+        ...,
+        min_length=1,
+        description="Workspace folder name under WORKSPACES_BASE_DIR or allowed absolute path.",
+    )
+
+    @field_validator("workspace")
+    @classmethod
+    def validate_workspace_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("workspace must not be blank")
+        return cleaned
+
+
+class WorkspaceStats(BaseModel):
+    """Aggregate file counts for the active workspace."""
+
+    total_files: int
+    source_files: int
+    test_files: int
+    doc_files: int
+    top_extensions: dict[str, int]
+
+
+class WorkspaceFinding(BaseModel):
+    """Actionable deterministic finding surfaced by the workspace scanner."""
+
+    severity: Literal["info", "warning"]
+    title: str
+    detail: str
+    file_path: str | None = None
+    suggested_prompt: str
+
+
+class WorkspaceFileItem(BaseModel):
+    """Key file entry for instant clicking in the Code Explorer."""
+
+    path: str
+    size_bytes: int
+
+
+class WorkspaceRuntimeInfo(BaseModel):
+    """Live provider and sandbox guardrail summary (never exposes API keys)."""
+
+    provider: str
+    model: str
+    api_key_configured: bool
+    max_steps: int
+    allowed_tools: list[str] | None = None
+    max_tool_calls_per_run: int
+
+
+class WorkspaceReportResponse(BaseModel):
+    """Rich deterministic workspace overview returned by GET /api/v1/workspaces/report."""
+
+    workspace_name: str
+    workspace_path: str
+    git_branch: str | None = None
+    summary: str
+    technologies: list[str]
+    integrations: list[str]
+    stats: WorkspaceStats
+    findings: list[WorkspaceFinding]
+    suggested_prompts: list[str]
+    key_files: list[WorkspaceFileItem]
+    runtime: WorkspaceRuntimeInfo

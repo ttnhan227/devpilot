@@ -10,6 +10,13 @@ from app.core.tracing import (
     TraceSummaryResponse,
     get_trace_store,
 )
+from app.core.workspaces import (
+    WorkspaceInfo,
+    WorkspaceManager,
+    WorkspaceNotAllowedError,
+    WorkspaceNotFoundError,
+    get_workspace_manager,
+)
 
 __all__ = [
     "RequestTrace",
@@ -18,8 +25,13 @@ __all__ = [
     "TraceSpan",
     "TraceStore",
     "TraceSummaryResponse",
+    "WorkspaceInfo",
+    "WorkspaceManager",
+    "WorkspaceNotAllowedError",
+    "WorkspaceNotFoundError",
     "configure_logging",
     "get_logger",
     "get_settings",
     "get_trace_store",
+    "get_workspace_manager",
 ]
