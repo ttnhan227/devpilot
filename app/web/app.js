@@ -864,6 +864,116 @@
     return btn;
   }
 
+  // XSS-safe DOM-only Markdown renderer (zero innerHTML sinks)
+  function appendInlineMarkdown(parent, text) {
+    const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+    let lastIndex = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        parent.append(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const token = match[0];
+      if (token.startsWith("`") && token.endsWith("`")) {
+        parent.append(el("code", { class: "md-code-inline", text: token.slice(1, -1) }));
+      } else if (token.startsWith("**") && token.endsWith("**")) {
+        parent.append(el("strong", { text: token.slice(2, -2) }));
+      }
+      lastIndex = tokenRe.lastIndex;
+    }
+    if (lastIndex < text.length) {
+      parent.append(document.createTextNode(text.slice(lastIndex)));
+    }
+  }
+
+  function renderMarkdownBox(rawText) {
+    const box = el("div", { class: "answer-box md-body" });
+    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+      const trimmed = line.trim();
+
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+
+      // Fenced code block
+      if (trimmed.startsWith("```")) {
+        const codeLines = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        box.append(el("pre", { class: "code-block", text: codeLines.join("\n") }));
+        continue;
+      }
+
+      // Horizontal rule
+      if (/^[-*_]{3,}$/.test(trimmed)) {
+        box.append(el("hr", { class: "md-hr" }));
+        i += 1;
+        continue;
+      }
+
+      // Headings
+      const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+      if (headingMatch) {
+        const level = headingMatch[1].length;
+        const h = el(level <= 2 ? "h3" : "h4", {
+          class: level <= 2 ? "md-h3" : "md-h4",
+        });
+        appendInlineMarkdown(h, headingMatch[2]);
+        box.append(h);
+        i += 1;
+        continue;
+      }
+
+      // Bullet or numbered list
+      if (/^([-*]|\d+\.)\s+/.test(trimmed)) {
+        const isOrdered = /^\d+\.\s+/.test(trimmed);
+        const listEl = el(isOrdered ? "ol" : "ul", { class: "md-list" });
+        while (i < lines.length) {
+          const itemTrim = lines[i].trim();
+          const itemMatch = /^(?:[-*]|\d+\.)\s+(.+)$/.exec(itemTrim);
+          if (!itemMatch) break;
+          const li = el("li");
+          appendInlineMarkdown(li, itemMatch[1]);
+          listEl.append(li);
+          i += 1;
+        }
+        box.append(listEl);
+        continue;
+      }
+
+      // Paragraph (collect consecutive plain lines)
+      const paraLines = [];
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (
+          !t ||
+          t.startsWith("```") ||
+          /^#{1,4}\s+/.test(t) ||
+          /^[-*_]{3,}$/.test(t) ||
+          /^([-*]|\d+\.)\s+/.test(t)
+        ) {
+          break;
+        }
+        paraLines.push(t);
+        i += 1;
+      }
+      const p = el("p", { class: "md-p" });
+      appendInlineMarkdown(p, paraLines.join(" "));
+      box.append(p);
+    }
+
+    return box;
+  }
+
   function renderInvestigateResult(data, traceId) {
     const badges = el(
       "div",
@@ -914,7 +1024,7 @@
 
     invResult.replaceChildren(
       el("div", { class: "answer-header" }, badges, makeCopyButton(data.answer)),
-      el("div", { class: "answer-box", text: data.answer }),
+      renderMarkdownBox(data.answer),
       renderStringList("Key Points", data.key_points),
       renderStringList("Suggested Next Actions", data.suggested_next_actions),
       ...traceNodes
@@ -987,8 +1097,8 @@
     }
 
     askResult.replaceChildren(
-      badges,
-      el("div", { class: "answer-box", text: data.answer }),
+      el("div", { class: "answer-header" }, badges, makeCopyButton(data.answer)),
+      renderMarkdownBox(data.answer),
       renderStringList("Key Points", data.key_points),
       renderStringList("Suggested Next Actions", data.suggested_next_actions),
       citationsNode
