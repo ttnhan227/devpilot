@@ -893,9 +893,6 @@
   document.getElementById("inv-question").addEventListener("input", (event) => {
     saveUiState({ invQuestion: event.target.value });
   });
-  document.getElementById("inv-max-steps").addEventListener("change", (event) => {
-    saveUiState({ invMaxSteps: event.target.value });
-  });
   document.getElementById("inv-question").addEventListener("keydown", (event) => {
     if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
       event.preventDefault();
@@ -940,7 +937,6 @@
     const payload = {
       question,
       conversation_id: invConvInput.value.trim() || null,
-      max_steps: Number(document.getElementById("inv-max-steps").value),
       allowed_tools: checkedTools.length === allToolsCount ? null : checkedTools,
     };
 
@@ -1552,9 +1548,6 @@
     if (typeof uiState.invConversationId === "string" && uiState.invConversationId) {
       invConvInput.value = uiState.invConversationId;
       updateConvBadge(uiState.invConversationId);
-    }
-    if (typeof uiState.invMaxSteps === "string") {
-      document.getElementById("inv-max-steps").value = uiState.invMaxSteps;
     }
     if (uiState.lastInvestigate && uiState.lastInvestigate.data) {
       renderInvestigateResult(uiState.lastInvestigate.data, uiState.lastInvestigate.traceId || "");

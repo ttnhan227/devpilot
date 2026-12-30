@@ -24,7 +24,31 @@ from app.core.tracing import (
 )
 from app.services.llm_client import AgentMessage, LLMClient
 
-HARD_MAX_STEPS = 10
+HARD_MAX_STEPS = 15
+
+_BROAD_KEYWORDS = (
+    "architecture",
+    "overview",
+    "map",
+    "audit",
+    "entire",
+    "whole",
+    "all ",
+    "end-to-end",
+    "flow",
+    "security",
+    "compare",
+    "refactor",
+    "review",
+)
+
+
+def _auto_step_budget(question: str, default_budget: int) -> int:
+    """Automatically choose a generous step ceiling based on question breadth."""
+    lowered = question.lower()
+    if any(token in lowered for token in _BROAD_KEYWORDS) or len(question) > 160:
+        return min(max(default_budget, 10), HARD_MAX_STEPS)
+    return min(max(default_budget, 6), HARD_MAX_STEPS)
 
 AGENT_SYSTEM_PROMPT = (
     "You are DevPilot, a careful software engineering investigation agent. "
@@ -131,8 +155,10 @@ class InvestigationAgent:
         on_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> InvestigateResponse:
         """Run up to max_steps tool-calling turns with narrowed permissions and optional streaming."""
-        requested = max_steps if max_steps is not None else self.settings.agent_max_steps
-        budget = max(1, min(requested, HARD_MAX_STEPS))
+        if max_steps is not None:
+            budget = max(1, min(max_steps, HARD_MAX_STEPS))
+        else:
+            budget = _auto_step_budget(question, self.settings.agent_max_steps)
         effective_policy = self.tool_registry.permission_policy.narrow(allowed_tools)
 
         cid, messages = self.conversation_store.get_or_create_history(conversation_id)

@@ -189,11 +189,11 @@ class InvestigateRequest(BaseModel):
         default=None,
         description="Optional existing conversation ID for multi-turn follow-up questions.",
     )
-    max_steps: int = Field(
-        default=5,
+    max_steps: int | None = Field(
+        default=None,
         ge=1,
-        le=10,
-        description="Maximum tool-calling steps allowed (hard cap 10).",
+        le=15,
+        description="Optional step ceiling override (defaults to automatic depth detection, hard cap 15).",
     )
     allowed_tools: list[str] | None = Field(
         default=None,

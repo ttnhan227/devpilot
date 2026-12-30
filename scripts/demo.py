@@ -223,9 +223,16 @@ def run_demo(mode: Literal["offline", "live"], base_url: str) -> int:
     if mode == "offline":
         from fastapi.testclient import TestClient
 
+        from app.core.workspaces import WorkspaceManager, get_workspace_manager
+
         settings = _make_offline_settings()
         trace_store = TraceStore(max_entries=50)
         conv_store = ConversationStore(max_messages=20)
+        workspace_manager = WorkspaceManager(
+            initial_workspace=REPO_ROOT,
+            base_dir=REPO_ROOT.parent,
+            registry_path=None,
+        )
         rag_service = RAGService(
             embedding_client=DeterministicHashEmbeddingClient(),
             vector_store=InMemoryVectorStore(),
@@ -241,6 +248,7 @@ def run_demo(mode: Literal["offline", "live"], base_url: str) -> int:
         )
         agent = InvestigationAgent(llm_client, registry, conv_store, settings)
 
+        app.dependency_overrides[get_workspace_manager] = lambda: workspace_manager
         app.dependency_overrides[get_trace_store] = lambda: trace_store
         app.dependency_overrides[get_rag_service] = lambda: rag_service
         app.dependency_overrides[get_llm_client] = lambda: llm_client
