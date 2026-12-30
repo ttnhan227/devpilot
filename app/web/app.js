@@ -29,20 +29,31 @@
   const errorBanner = document.getElementById("error-banner");
   const errorCodeEl = document.getElementById("error-code");
   const errorDetailEl = document.getElementById("error-detail");
+  const errorSettingsBtn = document.getElementById("error-open-settings");
 
   function clearError() {
     errorBanner.hidden = true;
     errorCodeEl.textContent = "";
     errorDetailEl.textContent = "";
+    errorSettingsBtn.hidden = true;
   }
 
   function showError(code, detail) {
     errorCodeEl.textContent = code || "request_error";
     errorDetailEl.textContent = detail || "Request failed.";
+    const needsSettings =
+      code === "llm_not_configured" ||
+      code === "llm_upstream_error" ||
+      code === "invalid_base_url";
+    errorSettingsBtn.hidden = !needsSettings;
     errorBanner.hidden = false;
   }
 
   document.getElementById("error-dismiss").addEventListener("click", clearError);
+  errorSettingsBtn.addEventListener("click", () => {
+    clearError();
+    openSettingsModal();
+  });
 
   async function apiFetch(path, options = {}) {
     clearError();
@@ -185,33 +196,57 @@
 
   // Header: Health & Workspace Picker
   const workspaceSelect = document.getElementById("workspace-select");
+  const healthPill = document.getElementById("health-pill");
+  const setupCallout = document.getElementById("setup-callout");
+  let latestWorkspacesData = null;
+
+  healthPill.addEventListener("click", () => openSettingsModal());
+  document.getElementById("setup-callout-btn").addEventListener("click", () => openSettingsModal());
 
   async function loadHealth() {
-    const pill = document.getElementById("health-pill");
     try {
       const { data } = await apiFetch("/health");
-      pill.className = "pill pill-ok mono";
-      const ws = data.active_workspace ? ` | ${data.active_workspace}` : "";
-      pill.textContent = `${data.status.toUpperCase()} | ${data.provider} / ${data.model}${ws}`;
+      healthPill.className = "pill pill-ok mono pill-btn";
+      healthPill.textContent = `ONLINE · ${data.provider} / ${data.model}`;
     } catch {
-      pill.className = "pill pill-err mono";
-      pill.textContent = "OFFLINE";
+      healthPill.className = "pill pill-err mono pill-btn";
+      healthPill.textContent = "OFFLINE";
     }
   }
 
   function renderWorkspaceOptions(data) {
+    latestWorkspacesData = data;
     if (!data.workspaces.length) {
-      workspaceSelect.replaceChildren(el("option", { value: "", text: "No workspaces found" }));
+      workspaceSelect.replaceChildren(el("option", { value: "", text: "No projects found" }));
       return;
     }
     workspaceSelect.replaceChildren(
       ...data.workspaces.map((ws) => {
         const label = ws.is_git_repo ? `${ws.name} (git)` : ws.name;
-        const opt = el("option", { value: ws.name, text: label });
+        const opt = el("option", { value: ws.path, text: label });
         opt.selected = Boolean(ws.active);
         return opt;
       })
     );
+    renderWorkspaceDialogList(data);
+  }
+
+  async function switchWorkspace(workspacePathOrName, displayName = null) {
+    workspaceSelect.disabled = true;
+    try {
+      const { data } = await apiFetch("/api/v1/workspaces/select", {
+        method: "POST",
+        body: JSON.stringify({ workspace: workspacePathOrName }),
+      });
+      renderWorkspaceOptions(data);
+      invConvInput.value = "";
+      invStatus.textContent = `Switched project to ${displayName || workspacePathOrName}`;
+      await Promise.all([loadHealth(), loadOverview()]);
+    } catch {
+      await loadWorkspaces();
+    } finally {
+      workspaceSelect.disabled = false;
+    }
   }
 
   async function loadWorkspaces() {
@@ -226,20 +261,129 @@
   workspaceSelect.addEventListener("change", async () => {
     const selected = workspaceSelect.value;
     if (!selected) return;
-    workspaceSelect.disabled = true;
+    const label = workspaceSelect.options[workspaceSelect.selectedIndex]?.textContent || selected;
+    await switchWorkspace(selected, label);
+  });
+
+  // Open Folder Modal (<dialog>)
+  const workspaceDialog = document.getElementById("workspace-dialog");
+  const wsBrowseBtn = document.getElementById("ws-browse-btn");
+  const wsBrowseStatus = document.getElementById("ws-browse-status");
+  const wsOpenForm = document.getElementById("ws-open-form");
+  const wsPathInput = document.getElementById("ws-path-input");
+  const wsOpenSubmit = document.getElementById("ws-open-submit");
+  const wsDialogList = document.getElementById("ws-dialog-list");
+
+  function attachBackdropCloseFallback(dialogEl) {
+    if (!("closedBy" in HTMLDialogElement.prototype)) {
+      dialogEl.addEventListener("click", (event) => {
+        if (event.target !== dialogEl) return;
+        const rect = dialogEl.getBoundingClientRect();
+        const inside =
+          rect.top <= event.clientY &&
+          event.clientY <= rect.top + rect.height &&
+          rect.left <= event.clientX &&
+          event.clientX <= rect.left + rect.width;
+        if (!inside) dialogEl.close();
+      });
+    }
+  }
+
+  attachBackdropCloseFallback(workspaceDialog);
+
+  function renderWorkspaceDialogList(data) {
+    if (!data || !data.workspaces.length) {
+      wsDialogList.replaceChildren(el("p", { class: "muted", text: "No projects listed yet." }));
+      return;
+    }
+    wsDialogList.replaceChildren(
+      ...data.workspaces.map((ws) =>
+        el(
+          "button",
+          {
+            type: "button",
+            class: "ws-dialog-item",
+            "aria-current": ws.active ? "true" : null,
+            onClick: async () => {
+              workspaceDialog.close();
+              if (!ws.active) {
+                await switchWorkspace(ws.path, ws.name);
+              }
+            },
+          },
+          el(
+            "div",
+            { class: "ws-dialog-row" },
+            el("strong", { class: "mono", text: ws.name }),
+            el(
+              "div",
+              { class: "pill-row" },
+              ws.is_git_repo ? el("span", { class: "pill pill-indigo mono", text: "git" }) : null,
+              ws.custom ? el("span", { class: "pill mono", text: "opened" }) : null,
+              ws.active ? el("span", { class: "pill pill-ok mono", text: "active" }) : null
+            )
+          ),
+          el("span", { class: "muted mono path-line", text: ws.path })
+        )
+      )
+    );
+  }
+
+  document.getElementById("open-folder-btn").addEventListener("click", async () => {
+    wsBrowseStatus.textContent = "";
+    wsPathInput.value = "";
+    if (!latestWorkspacesData) {
+      await loadWorkspaces();
+    } else {
+      renderWorkspaceDialogList(latestWorkspacesData);
+    }
+    workspaceDialog.showModal();
+  });
+
+  document.getElementById("workspace-close-btn").addEventListener("click", () => {
+    workspaceDialog.close();
+  });
+
+  wsBrowseBtn.addEventListener("click", async () => {
+    wsBrowseBtn.disabled = true;
+    wsBrowseStatus.textContent = "Waiting for OS folder picker...";
     try {
-      const { data } = await apiFetch("/api/v1/workspaces/select", {
+      const { data } = await apiFetch("/api/v1/workspaces/browse", { method: "POST" });
+      if (data.cancelled) {
+        wsBrowseStatus.textContent = "Cancelled";
+        return;
+      }
+      if (data.workspace_list) {
+        renderWorkspaceOptions(data.workspace_list);
+        invConvInput.value = "";
+        workspaceDialog.close();
+        await Promise.all([loadHealth(), loadOverview()]);
+      }
+    } catch {
+      wsBrowseStatus.textContent = "Use path input below";
+    } finally {
+      wsBrowseBtn.disabled = false;
+    }
+  });
+
+  wsOpenForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const folderPath = wsPathInput.value.trim();
+    if (!folderPath) return;
+    wsOpenSubmit.disabled = true;
+    try {
+      const { data } = await apiFetch("/api/v1/workspaces/open", {
         method: "POST",
-        body: JSON.stringify({ workspace: selected }),
+        body: JSON.stringify({ path: folderPath }),
       });
       renderWorkspaceOptions(data);
       invConvInput.value = "";
-      invStatus.textContent = `Switched workspace to ${selected} (new conversation)`;
+      workspaceDialog.close();
       await Promise.all([loadHealth(), loadOverview()]);
     } catch {
-      await loadWorkspaces();
+      // Error banner already shown
     } finally {
-      workspaceSelect.disabled = false;
+      wsOpenSubmit.disabled = false;
     }
   });
 
@@ -483,12 +627,13 @@
       exCode.replaceChildren(el("p", { class: "empty-state", text: "No readable files found." }));
     }
 
-    // System Card 1: Model & Provider
+    // System Card 1: Model & Provider + Setup Callout
+    setupCallout.hidden = Boolean(report.runtime.api_key_configured);
     const keyPill = document.getElementById("sys-key-pill");
     keyPill.className = report.runtime.api_key_configured
       ? "pill pill-ok mono"
       : "pill pill-warn mono";
-    keyPill.textContent = report.runtime.api_key_configured ? "Configured" : "Add key in .env";
+    keyPill.textContent = report.runtime.api_key_configured ? "Configured" : "Add key in Settings";
 
     document.getElementById("sys-model-dl").replaceChildren(
       el("dt", { text: "Provider" }),
@@ -685,6 +830,40 @@
     }
   });
 
+  document.getElementById("inv-question").addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      invForm.requestSubmit();
+    }
+  });
+
+  document.getElementById("ask-question").addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      askForm.requestSubmit();
+    }
+  });
+
+  function makeCopyButton(textToCopy) {
+    const btn = el("button", {
+      type: "button",
+      class: "btn btn-ghost btn-sm",
+      text: "Copy Answer",
+      onClick: async () => {
+        try {
+          await navigator.clipboard.writeText(textToCopy);
+          btn.textContent = "Copied!";
+          setTimeout(() => {
+            btn.textContent = "Copy Answer";
+          }, 1500);
+        } catch {
+          btn.textContent = "Copy failed";
+        }
+      },
+    });
+    return btn;
+  }
+
   function renderInvestigateResult(data, traceId) {
     const badges = el(
       "div",
@@ -734,7 +913,7 @@
     }
 
     invResult.replaceChildren(
-      badges,
+      el("div", { class: "answer-header" }, badges, makeCopyButton(data.answer)),
       el("div", { class: "answer-box", text: data.answer }),
       renderStringList("Key Points", data.key_points),
       renderStringList("Suggested Next Actions", data.suggested_next_actions),
@@ -1118,20 +1297,28 @@
   document.getElementById("ov-open-settings").addEventListener("click", openSettingsModal);
   document.getElementById("settings-close-btn").addEventListener("click", () => settingsDialog.close());
 
-  if (!("closedBy" in HTMLDialogElement.prototype)) {
-    settingsDialog.addEventListener("click", (event) => {
-      if (event.target !== settingsDialog) return;
-      const rect = settingsDialog.getBoundingClientRect();
-      const inside =
-        rect.top <= event.clientY &&
-        event.clientY <= rect.top + rect.height &&
-        rect.left <= event.clientX &&
-        event.clientX <= rect.left + rect.width;
-      if (!inside) {
-        settingsDialog.close();
-      }
+  const PROVIDER_PRESETS = {
+    gemini: { provider: "gemini", model: "gemini-3.5-flash-lite", baseUrl: "" },
+    openai: { provider: "openai", model: "gpt-4o-mini", baseUrl: "" },
+    ollama: {
+      provider: "openai-compatible",
+      model: "qwen2.5-coder:7b",
+      baseUrl: "http://localhost:11434/v1",
+    },
+  };
+
+  for (const presetBtn of document.querySelectorAll(".preset-btn")) {
+    presetBtn.addEventListener("click", () => {
+      const preset = PROVIDER_PRESETS[presetBtn.dataset.preset];
+      if (!preset) return;
+      setProvider.value = preset.provider;
+      setModel.value = preset.model;
+      setBaseUrl.value = preset.baseUrl;
+      settingsStatus.textContent = `Preset applied (${preset.model})`;
     });
   }
+
+  attachBackdropCloseFallback(settingsDialog);
 
   settingsForm.addEventListener("submit", async (event) => {
     event.preventDefault();

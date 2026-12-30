@@ -117,3 +117,57 @@ def test_select_workspace_blocks_external_and_traversal_paths(
     assert missing.status_code == 400
     assert missing.json()["error"] == "workspace_not_found"
     assert manager.active_workspace == alpha.resolve()
+
+
+def test_open_and_browse_workspace_allows_external_project_and_blocks_system_roots(
+    client: TestClient,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """POST /workspaces/open & /browse register any valid local project folder while blocking roots/UNC."""
+    base_dir, alpha, _beta = _build_projects_root(tmp_path)
+    external_project = tmp_path / "elsewhere" / "gamma-app"
+    (external_project / ".git").mkdir(parents=True)
+    registry_file = tmp_path / "saved_workspaces.json"
+
+    manager = WorkspaceManager(
+        initial_workspace=alpha,
+        base_dir=base_dir,
+        registry_path=registry_file,
+    )
+    app.dependency_overrides[get_workspace_manager] = lambda: manager
+
+    # Open external project folder cleanly
+    open_resp = client.post("/api/v1/workspaces/open", json={"path": str(external_project)})
+    assert open_resp.status_code == 200
+    open_body = open_resp.json()
+    assert open_body["active_workspace"] == str(external_project.resolve())
+    assert any(
+        item["name"] == "gamma-app" and item["active"] and item["custom"]
+        for item in open_body["workspaces"]
+    )
+    assert registry_file.is_file()
+
+    # Drive/filesystem root & UNC paths are blocked with 403
+    for blocked in (str(Path(tmp_path.anchor)), r"\\server\share"):
+        resp = client.post("/api/v1/workspaces/open", json={"path": blocked})
+        assert resp.status_code == 403, f"Expected 403 for {blocked}, got {resp.status_code}"
+        assert resp.json()["error"] == "workspace_not_allowed"
+
+    # Nonexistent folder returns 400
+    not_found = client.post("/api/v1/workspaces/open", json={"path": str(tmp_path / "missing-dir")})
+    assert not_found.status_code == 400
+    assert not_found.json()["error"] == "workspace_not_found"
+
+    # Mocked native browse returning cancelled
+    monkeypatch.setattr("app.api.routes.pick_folder_native", lambda _init: None)
+    cancel_resp = client.post("/api/v1/workspaces/browse")
+    assert cancel_resp.status_code == 200
+    assert cancel_resp.json()["cancelled"] is True
+
+    # Mocked native browse returning alpha
+    monkeypatch.setattr("app.api.routes.pick_folder_native", lambda _init: str(alpha))
+    ok_resp = client.post("/api/v1/workspaces/browse")
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["cancelled"] is False
+    assert ok_resp.json()["workspace_list"]["active_workspace"] == str(alpha.resolve())

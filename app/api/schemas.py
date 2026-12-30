@@ -254,6 +254,7 @@ class WorkspaceItem(BaseModel):
     path: str
     is_git_repo: bool
     active: bool
+    custom: bool = False
 
 
 class WorkspaceListResponse(BaseModel):
@@ -280,6 +281,32 @@ class WorkspaceSelectRequest(BaseModel):
         if not cleaned:
             raise ValueError("workspace must not be blank")
         return cleaned
+
+
+class WorkspaceOpenRequest(BaseModel):
+    """Request payload for POST /api/v1/workspaces/open."""
+
+    path: str = Field(
+        ...,
+        min_length=1,
+        max_length=500,
+        description="Full local path to any non-system project folder.",
+    )
+
+    @field_validator("path")
+    @classmethod
+    def validate_path_not_blank(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("path must not be blank")
+        return cleaned
+
+
+class WorkspaceBrowseResponse(BaseModel):
+    """Response payload for POST /api/v1/workspaces/browse."""
+
+    cancelled: bool = False
+    workspace_list: WorkspaceListResponse | None = None
 
 
 class WorkspaceStats(BaseModel):

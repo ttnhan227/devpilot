@@ -32,8 +32,10 @@ from app.api.schemas import (
     SearchRequest,
     SearchResponse,
     SearchResultItem,
+    WorkspaceBrowseResponse,
     WorkspaceItem,
     WorkspaceListResponse,
+    WorkspaceOpenRequest,
     WorkspaceReportResponse,
     WorkspaceSelectRequest,
 )
@@ -54,7 +56,12 @@ from app.core.tracing import (
     record_error_code,
     sanitize_detail,
 )
-from app.core.workspaces import WorkspaceManager, WorkspaceNotAllowedError, get_workspace_manager
+from app.core.workspaces import (
+    WorkspaceManager,
+    WorkspaceNotAllowedError,
+    get_workspace_manager,
+    pick_folder_native,
+)
 from app.evals import EvalReport, EvaluationRunner
 from app.mcp.inspector import inspect_workspace
 from app.mcp.tools import ListFilesResult, ReadFileResult, ToolSecurityError, WorkspaceToolbox
@@ -384,6 +391,7 @@ def _workspace_list_response(manager: WorkspaceManager) -> WorkspaceListResponse
                 path=item.path,
                 is_git_repo=item.is_git_repo,
                 active=item.active,
+                custom=item.custom,
             )
             for item in manager.list_workspaces()
         ],
@@ -398,7 +406,7 @@ def _workspace_list_response(manager: WorkspaceManager) -> WorkspaceListResponse
 async def list_workspaces(
     workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
 ) -> WorkspaceListResponse:
-    """List selectable sibling workspaces under WORKSPACES_BASE_DIR."""
+    """List selectable sibling and user-opened workspaces."""
     return _workspace_list_response(workspace_manager)
 
 
@@ -418,6 +426,54 @@ async def select_workspace(
     """Switch the active workspace root dynamically after strict boundary validation."""
     workspace_manager.select_workspace(payload.workspace)
     return _workspace_list_response(workspace_manager)
+
+
+@router.post(
+    "/api/v1/workspaces/open",
+    response_model=WorkspaceListResponse,
+    tags=["workspaces"],
+    responses={
+        400: {"model": ErrorResponse, "description": "Folder does not exist or path is relative."},
+        403: {"model": ErrorResponse, "description": "System or network directory is not allowed."},
+    },
+)
+async def open_workspace(
+    payload: WorkspaceOpenRequest,
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> WorkspaceListResponse:
+    """Open and remember any local project folder (blocking OS system roots)."""
+    workspace_manager.open_workspace(payload.path)
+    return _workspace_list_response(workspace_manager)
+
+
+@router.post(
+    "/api/v1/workspaces/browse",
+    response_model=WorkspaceBrowseResponse,
+    tags=["workspaces"],
+)
+async def browse_workspace(
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
+) -> WorkspaceBrowseResponse:
+    """Launch the local OS folder picker dialog and open the chosen project folder."""
+    try:
+        chosen = await asyncio.to_thread(
+            pick_folder_native,
+            str(workspace_manager.active_workspace.parent),
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=501,
+            detail=f"Native folder picker is unavailable on this host ({type(exc).__name__}). Paste the folder path instead.",
+        ) from exc
+
+    if not chosen:
+        return WorkspaceBrowseResponse(cancelled=True, workspace_list=None)
+
+    workspace_manager.open_workspace(chosen)
+    return WorkspaceBrowseResponse(
+        cancelled=False,
+        workspace_list=_workspace_list_response(workspace_manager),
+    )
 
 
 @router.get(

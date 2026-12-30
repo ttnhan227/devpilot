@@ -16,17 +16,18 @@
       <div class="brand-group">
         <h1 class="brand-title">DevPilot</h1>
         <span class="pill pill-neutral mono">v1.0.0</span>
-        <span id="health-pill" class="pill pill-neutral mono" aria-live="polite">Checking /health...</span>
+        <button type="button" id="health-pill" class="pill pill-neutral mono pill-btn" aria-live="polite" title="Click to configure provider &amp; model">Checking /health...</button>
       </div>
       <nav aria-label="Workbench utilities" class="topbar-actions">
         <div class="workspace-picker">
-          <label for="workspace-select">Workspace</label>
+          <label for="workspace-select">Project</label>
           <select id="workspace-select" class="mono" aria-label="Active workspace">
             <option value="">Loading...</option>
           </select>
+          <button type="button" id="open-folder-btn" class="btn btn-secondary btn-sm">Open Folder...</button>
         </div>
         <button type="button" id="open-settings-btn" class="btn btn-secondary btn-sm">Settings</button>
-        <a href="/docs" class="btn btn-ghost">Swagger UI (/docs)</a>
+        <a href="/docs" class="btn btn-ghost btn-sm">API Docs</a>
       </nav>
     </div>
   </header>
@@ -37,7 +38,18 @@
         <strong id="error-code" class="mono"></strong>
         <p id="error-detail"></p>
       </div>
-      <button type="button" id="error-dismiss" class="btn btn-ghost btn-sm" aria-label="Dismiss error">Dismiss</button>
+      <div class="error-banner-actions">
+        <button type="button" id="error-open-settings" class="btn btn-secondary btn-sm" hidden>Open Settings</button>
+        <button type="button" id="error-dismiss" class="btn btn-ghost btn-sm" aria-label="Dismiss error">Dismiss</button>
+      </div>
+    </div>
+
+    <div id="setup-callout" class="setup-callout" hidden>
+      <div class="stack-xs">
+        <strong>AI provider key not configured yet</strong>
+        <p class="muted">Overview, Code Explorer, and Offline Evaluations work immediately. Add a Gemini, OpenAI, or local Ollama key to unlock AI Investigate &amp; Ask.</p>
+      </div>
+      <button type="button" id="setup-callout-btn" class="btn btn-primary btn-sm">Configure Provider</button>
     </div>
 
     <div class="tablist" role="tablist" aria-label="DevPilot Workbench">
@@ -213,6 +225,7 @@
 
           <div class="form-actions">
             <button type="submit" id="inv-submit" class="btn btn-primary">Run Investigation</button>
+            <span class="muted kbd-hint">Ctrl+Enter</span>
             <span id="inv-spinner" class="spinner" hidden aria-hidden="true"></span>
             <span id="inv-status" class="muted mono"></span>
           </div>
@@ -258,6 +271,7 @@
 
             <div class="form-actions">
               <button type="submit" id="ask-submit" class="btn btn-primary">Ask DevPilot</button>
+              <span class="muted kbd-hint">Ctrl+Enter</span>
               <span id="ask-spinner" class="spinner" hidden aria-hidden="true"></span>
               <span id="ask-status" class="muted mono"></span>
             </div>
@@ -398,6 +412,34 @@
     </section>
   </main>
 
+  <dialog id="workspace-dialog" class="modal-dialog" closedby="any" aria-labelledby="workspace-dialog-title">
+    <div class="modal-form">
+      <div class="card-head">
+        <h2 id="workspace-dialog-title">Open Project Folder</h2>
+        <button type="button" id="workspace-close-btn" class="btn btn-ghost btn-sm" aria-label="Close folder dialog">Close</button>
+      </div>
+      <p class="muted">Pick any local project folder on your machine — no <code>.env</code> editing or restart needed.</p>
+
+      <div class="browse-box">
+        <button type="button" id="ws-browse-btn" class="btn btn-primary">Browse Computer...</button>
+        <span id="ws-browse-status" class="muted mono"></span>
+      </div>
+
+      <form id="ws-open-form" class="inline-form">
+        <div class="field grow">
+          <label for="ws-path-input">Or paste a folder path</label>
+          <input id="ws-path-input" type="text" class="mono" placeholder="D:\projects\my-app" required>
+        </div>
+        <button type="submit" id="ws-open-submit" class="btn btn-secondary">Open Path</button>
+      </form>
+
+      <div class="stack-xs">
+        <span class="meta-label">Available &amp; Saved Projects</span>
+        <div id="ws-dialog-list" class="ws-dialog-list"></div>
+      </div>
+    </div>
+  </dialog>
+
   <dialog id="settings-dialog" class="modal-dialog" closedby="any" aria-labelledby="settings-dialog-title">
     <form id="settings-form" class="modal-form">
       <div class="card-head">
@@ -405,6 +447,15 @@
         <button type="button" id="settings-close-btn" class="btn btn-ghost btn-sm" aria-label="Close settings">Close</button>
       </div>
       <p class="muted">Changes apply immediately in memory for this session without restarting uvicorn. API keys are never echoed back.</p>
+
+      <div class="stack-xs">
+        <span class="meta-label">Quick Presets</span>
+        <div class="pill-row">
+          <button type="button" class="btn btn-ghost btn-sm preset-btn" data-preset="gemini">Gemini 3.5 Flash Lite</button>
+          <button type="button" class="btn btn-ghost btn-sm preset-btn" data-preset="openai">OpenAI GPT-4o Mini</button>
+          <button type="button" class="btn btn-ghost btn-sm preset-btn" data-preset="ollama">Ollama (Local)</button>
+        </div>
+      </div>
 
       <div class="row-2">
         <div class="field">
@@ -423,7 +474,7 @@
 
       <div class="field">
         <label for="set-model">Model</label>
-        <input id="set-model" type="text" class="mono" placeholder="gemini-2.5-flash" required>
+        <input id="set-model" type="text" class="mono" placeholder="gemini-3.5-flash-lite" required>
       </div>
 
       <div class="field">
