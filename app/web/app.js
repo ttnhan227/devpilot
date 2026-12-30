@@ -665,12 +665,19 @@
               detail += " (Click Settings in the top bar to configure a provider & API key.)";
             }
             showError(evt.error || "stream_error", detail);
+            liveBanner.replaceChildren(
+              el("span", { class: "pill pill-err mono", text: "Investigation failed" }),
+              traceJumpButton(traceId)
+            );
             invStatus.textContent = "Failed";
           }
         }
       }
     } catch (err) {
       showError("stream_error", `Investigation stream failed: ${err.message}`);
+      liveBanner.replaceChildren(
+        el("span", { class: "pill pill-err mono", text: "Investigation failed" })
+      );
       invStatus.textContent = "Failed";
     } finally {
       invSubmit.disabled = false;

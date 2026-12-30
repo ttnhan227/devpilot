@@ -115,14 +115,15 @@ def _to_gemini_contents(messages: Sequence[AgentMessage]) -> list[dict[str, Any]
             if message.content:
                 parts.append({"text": message.content})
             for call in message.tool_calls:
-                parts.append(
-                    {
-                        "functionCall": {
-                            "name": call.name,
-                            "args": call.arguments,
-                        }
+                fn_part: dict[str, Any] = {
+                    "functionCall": {
+                        "name": call.name,
+                        "args": call.arguments,
                     }
-                )
+                }
+                if call.thought_signature:
+                    fn_part["thoughtSignature"] = call.thought_signature
+                parts.append(fn_part)
             contents.append({"role": "model", "parts": parts or [{"text": ""}]})
             idx += 1
         else:
@@ -203,14 +204,37 @@ class GeminiLLMClient:
         )
 
         try:
-            text = payload["candidates"][0]["content"]["parts"][0]["text"]
+            parts = payload["candidates"][0]["content"]["parts"]
         except (KeyError, IndexError, TypeError) as exc:
             raise LLMResponseFormatError(
                 "Gemini response envelope did not contain text content at "
-                "candidates[0].content.parts[0].text."
+                "candidates[0].content.parts."
             ) from exc
 
-        if not isinstance(text, str) or not text.strip():
+        if not isinstance(parts, list) or not parts:
+            raise LLMResponseFormatError("Gemini returned empty content parts.")
+
+        non_thought_texts = [
+            part["text"]
+            for part in parts
+            if isinstance(part, dict)
+            and not part.get("thought")
+            and isinstance(part.get("text"), str)
+            and part["text"].strip()
+        ]
+        if non_thought_texts:
+            text = "\n".join(non_thought_texts)
+        else:
+            fallback_texts = [
+                part["text"]
+                for part in parts
+                if isinstance(part, dict)
+                and isinstance(part.get("text"), str)
+                and part["text"].strip()
+            ]
+            text = "\n".join(fallback_texts) if fallback_texts else ""
+
+        if not text.strip():
             raise LLMResponseFormatError("Gemini returned empty or non-string content.")
 
         return parse_structured_answer(
@@ -292,14 +316,17 @@ class GeminiLLMClient:
                 if not isinstance(raw_args, dict):
                     raise LLMResponseFormatError("Gemini functionCall.args must be an object.")
                 name = fn_call["name"]
+                raw_sig = part.get("thoughtSignature") or part.get("thought_signature")
+                thought_sig = raw_sig if isinstance(raw_sig, str) and raw_sig else None
                 tool_calls.append(
                     ToolCall(
                         id=f"gemini_call_{idx}_{name}",
                         name=name,
                         arguments=raw_args,
+                        thought_signature=thought_sig,
                     )
                 )
-            elif isinstance(part.get("text"), str):
+            elif not part.get("thought") and isinstance(part.get("text"), str):
                 text_parts.append(part["text"])
 
         if tool_calls:

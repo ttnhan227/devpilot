@@ -191,7 +191,8 @@ async def test_gemini_run_tool_turn_protocol_via_mock_transport() -> None:
                                         "functionCall": {
                                             "name": "read_file",
                                             "args": {"path": "src/app.py"},
-                                        }
+                                        },
+                                        "thoughtSignature": "sig-gemini-35-abc",
                                     }
                                 ]
                             }
@@ -205,7 +206,10 @@ async def test_gemini_run_tool_turn_protocol_via_mock_transport() -> None:
                 "candidates": [
                     {
                         "content": {
-                            "parts": [{"text": '{"answer":"ok","confidence":"high","key_points":["k"],"suggested_next_actions":[]}'}]
+                            "parts": [
+                                {"thought": True, "text": "internal thought summary"},
+                                {"text": '{"answer":"ok","confidence":"high","key_points":["k"],"suggested_next_actions":[]}'},
+                            ]
                         }
                     }
                 ]
@@ -234,6 +238,7 @@ async def test_gemini_run_tool_turn_protocol_via_mock_transport() -> None:
     assert len(turn1.tool_calls) == 1
     assert turn1.tool_calls[0].name == "read_file"
     assert turn1.tool_calls[0].arguments == {"path": "src/app.py"}
+    assert turn1.tool_calls[0].thought_signature == "sig-gemini-35-abc"
     decls = captured_bodies[0]["tools"][0]["functionDeclarations"]
     assert decls[0]["parameters"]["type"] == "OBJECT"
 
@@ -253,8 +258,11 @@ async def test_gemini_run_tool_turn_protocol_via_mock_transport() -> None:
     )
     assert turn2.tool_calls == []
     assert turn2.final_text is not None
-    # Verify functionResponse formatting on follow-up turn
+    assert "internal thought summary" not in turn2.final_text
+    # Verify thoughtSignature preservation and functionResponse formatting on follow-up turn
     last_contents = captured_bodies[1]["contents"]
+    assert last_contents[-2]["role"] == "model"
+    assert last_contents[-2]["parts"][0]["thoughtSignature"] == "sig-gemini-35-abc"
     assert last_contents[-1]["role"] == "user"
     assert last_contents[-1]["parts"][0]["functionResponse"]["name"] == "read_file"
 

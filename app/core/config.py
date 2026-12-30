@@ -30,7 +30,7 @@ class Settings(BaseSettings):
 
     llm_provider: ProviderName = "gemini"
     llm_api_key: str | None = None
-    llm_model: str = "gemini-2.5-flash"
+    llm_model: str = "gemini-3.5-flash-lite"
     llm_timeout_seconds: float = Field(default=30.0, gt=0)
     llm_base_url: str | None = None
 
