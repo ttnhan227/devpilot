@@ -225,14 +225,20 @@ def test_security_blocks_symlink_escaping_workspace(tmp_path: Path) -> None:
 
 @pytest.mark.asyncio
 async def test_mcp_server_registers_all_four_tools(tmp_path: Path) -> None:
-    """create_mcp_server exposes all four read-only WorkspaceToolbox tools via list_tools()."""
+    """create_mcp_server exposes all five read-only WorkspaceToolbox tools via list_tools()."""
     root = _build_sample_workspace(tmp_path / "repo")
     server = create_mcp_server(root)
 
     tools = await server.list_tools()
     tool_names = {tool.name for tool in tools}
 
-    assert tool_names == {"list_files", "read_file", "search_code", "project_overview"}
+    assert tool_names == {
+        "list_files",
+        "read_file",
+        "search_code",
+        "project_overview",
+        "git_status_and_diff",
+    }
 
 
 @pytest.mark.asyncio

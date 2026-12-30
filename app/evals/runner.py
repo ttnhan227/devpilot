@@ -31,6 +31,7 @@ from app.services import (
 )
 
 DEFAULT_DATASET_PATH = Path(__file__).with_name("dataset.json")
+DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[2]
 _TOKEN_PATTERN = re.compile(r"[a-zA-Z0-9_.\-/]+")
 _STOPWORDS = frozenset(
     {
@@ -199,12 +200,14 @@ class EvaluationRunner:
 
     def __init__(
         self,
-        workspace_root: str | Path = ".",
+        workspace_root: str | Path | None = None,
         dataset_path: str | Path | None = None,
         *,
         settings: Settings | None = None,
     ) -> None:
-        self.workspace_root = Path(workspace_root).resolve()
+        self.workspace_root = (
+            Path(workspace_root).resolve() if workspace_root is not None else DEFAULT_REPO_ROOT
+        )
         self.dataset_path = Path(dataset_path).resolve() if dataset_path else DEFAULT_DATASET_PATH
         self.settings = settings or get_settings()
 

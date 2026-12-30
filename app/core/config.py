@@ -41,6 +41,12 @@ class Settings(BaseSettings):
     chunk_size: int = Field(default=800, gt=0)
     chunk_overlap: int = Field(default=120, ge=0)
     rag_top_k: int = Field(default=4, gt=0)
+    rag_max_file_bytes: int = Field(default=524288, gt=0)
+
+    # Security hardening (localhost host/origin guards & outbound base URL policy)
+    allow_private_llm_urls: bool = False
+    allowed_hosts: str = "127.0.0.1,localhost,testserver,*.localhost"
+    allowed_origins: str | None = None
 
     # Day 3 — MCP read-only workspace tools
     workspace_root: str = "."
@@ -114,6 +120,23 @@ class Settings(BaseSettings):
             return None
         names = {part.strip() for part in self.agent_allowed_tools.split(",") if part.strip()}
         return frozenset(names) if names else None
+
+    @property
+    def parsed_allowed_hosts(self) -> list[str]:
+        """Parse comma-separated ALLOWED_HOSTS for TrustedHostMiddleware."""
+        hosts = [part.strip() for part in self.allowed_hosts.split(",") if part.strip()]
+        return hosts or ["127.0.0.1", "localhost", "testserver", "*.localhost"]
+
+    @property
+    def parsed_allowed_origins(self) -> frozenset[str]:
+        """Parse optional comma-separated ALLOWED_ORIGINS for mutating API requests."""
+        if not self.allowed_origins or not self.allowed_origins.strip():
+            return frozenset()
+        return frozenset(
+            part.strip().rstrip("/")
+            for part in self.allowed_origins.split(",")
+            if part.strip()
+        )
 
 
 @lru_cache

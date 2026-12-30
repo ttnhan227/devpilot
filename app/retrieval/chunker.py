@@ -6,6 +6,8 @@ import hashlib
 import os
 from pathlib import Path
 
+from app.mcp.tools import is_sensitive_path
+
 DEFAULT_IGNORED_DIRS: frozenset[str] = frozenset(
     {
         ".git",
@@ -18,6 +20,35 @@ DEFAULT_IGNORED_DIRS: frozenset[str] = frozenset(
         ".pytest_cache",
         ".mypy_cache",
         ".ruff_cache",
+        "dist",
+        "build",
+        ".next",
+        "target",
+        "coverage",
+        "vendor",
+        ".audit",
+        ".scratch",
+        "test-results",
+    }
+)
+
+DEFAULT_IGNORED_FILES: frozenset[str] = frozenset(
+    {
+        "package-lock.json",
+        "yarn.lock",
+        "pnpm-lock.yaml",
+    }
+)
+
+FORBIDDEN_EXTENSIONS: frozenset[str] = frozenset(
+    {
+        ".env",
+        ".pem",
+        ".key",
+        ".p12",
+        ".pfx",
+        ".jks",
+        ".ppk",
     }
 )
 
@@ -35,6 +66,8 @@ DEFAULT_EXTENSIONS: frozenset[str] = frozenset(
         ".yml",
     }
 )
+
+DEFAULT_MAX_FILE_BYTES = 524288
 
 
 @dataclass(frozen=True)
@@ -64,7 +97,7 @@ def compute_content_hash(content: str) -> str:
 
 
 def _normalize_extensions(extensions: Sequence[str] | None) -> frozenset[str]:
-    """Normalize extension strings to lowercase dot-prefixed entries."""
+    """Normalize extension strings to lowercase dot-prefixed entries and block secret extensions."""
     if not extensions:
         return DEFAULT_EXTENSIONS
     normalized: set[str] = set()
@@ -74,6 +107,8 @@ def _normalize_extensions(extensions: Sequence[str] | None) -> frozenset[str]:
             continue
         if not cleaned.startswith("."):
             cleaned = f".{cleaned}"
+        if cleaned in FORBIDDEN_EXTENSIONS:
+            raise ValueError(f"Sensitive file extension is not allowed for ingestion: {cleaned}")
         normalized.add(cleaned)
     return frozenset(normalized) if normalized else DEFAULT_EXTENSIONS
 
@@ -155,11 +190,14 @@ def load_and_chunk_directory(
     chunk_overlap: int = 120,
     extensions: Sequence[str] | None = None,
     ignored_dirs: frozenset[str] = DEFAULT_IGNORED_DIRS,
+    max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
 ) -> ChunkLoadResult:
-    """Walk a local directory and chunk all readable UTF-8 files with supported extensions."""
+    """Walk a local directory and chunk all readable, non-sensitive UTF-8 files."""
     root = Path(directory).resolve()
     if not root.exists() or not root.is_dir():
         raise ValueError(f"Directory does not exist: {directory}")
+    if max_file_bytes <= 0:
+        raise ValueError("max_file_bytes must be greater than 0")
 
     allowed_extensions = _normalize_extensions(extensions)
     all_chunks: list[DocumentChunk] = []
@@ -171,12 +209,34 @@ def load_and_chunk_directory(
         current_dir = Path(dirpath)
 
         for filename in sorted(filenames):
+            if filename.lower() in DEFAULT_IGNORED_FILES:
+                continue
+
             file_path = current_dir / filename
             if file_path.suffix.lower() not in allowed_extensions:
                 continue
 
             try:
-                raw_bytes = file_path.read_bytes()
+                resolved = file_path.resolve(strict=True)
+            except OSError:
+                skipped_files += 1
+                continue
+
+            if not resolved.is_relative_to(root):
+                skipped_files += 1
+                continue
+
+            rel_resolved = resolved.relative_to(root)
+            rel_walked = file_path.relative_to(root)
+            if is_sensitive_path(rel_resolved) or is_sensitive_path(rel_walked):
+                skipped_files += 1
+                continue
+
+            try:
+                if resolved.stat().st_size > max_file_bytes:
+                    skipped_files += 1
+                    continue
+                raw_bytes = resolved.read_bytes()
             except OSError:
                 skipped_files += 1
                 continue
@@ -195,7 +255,7 @@ def load_and_chunk_directory(
                 skipped_files += 1
                 continue
 
-            relative_path = file_path.relative_to(root).as_posix()
+            relative_path = rel_walked.as_posix()
             file_chunks = chunk_text(
                 relative_path,
                 text,

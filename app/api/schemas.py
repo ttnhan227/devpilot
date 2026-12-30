@@ -31,10 +31,12 @@ class AskRequest(BaseModel):
     question: str = Field(
         ...,
         min_length=1,
+        max_length=4000,
         description="Developer question for DevPilot.",
     )
     project_context: str | None = Field(
         default=None,
+        max_length=30000,
         description="Optional code, stack, or repository context.",
     )
     use_rag: bool = Field(
@@ -87,6 +89,7 @@ class IngestRequest(BaseModel):
     directory: str = Field(
         ...,
         min_length=1,
+        max_length=500,
         description="Local directory path to scan, chunk, embed, and index.",
     )
     extensions: list[str] | None = Field(
@@ -118,6 +121,7 @@ class SearchRequest(BaseModel):
     query: str = Field(
         ...,
         min_length=1,
+        max_length=2000,
         description="Natural-language or code search query.",
     )
     top_k: int = Field(
@@ -178,6 +182,7 @@ class InvestigateRequest(BaseModel):
     question: str = Field(
         ...,
         min_length=1,
+        max_length=4000,
         description="Developer question for a multi-step tool-assisted investigation.",
     )
     conversation_id: str | None = Field(

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from app.api.schemas import AskRequest, AskResponse
 from app.core.config import Settings
+from app.core.workspaces import WorkspaceManager, get_workspace_manager
 from app.main import app
 from app.retrieval import (
     DocumentChunk,
@@ -333,18 +334,21 @@ def test_pgvector_store_sql_upsert_and_search_mocked() -> None:
     # ensure_schema statements
     assert "CREATE EXTENSION IF NOT EXISTS vector" in executed[0][0]
     assert "embedding vector(3) NOT NULL" in executed[1][0]
-    assert "UNIQUE (source_path, chunk_index)" in executed[1][0]
+    assert "UNIQUE (workspace_id, source_path, chunk_index)" in executed[1][0]
+    assert "ADD COLUMN IF NOT EXISTS workspace_id" in executed[2][0]
 
     # upsert statement
-    upsert_sql, upsert_params = executed[2]
-    assert "ON CONFLICT (source_path, chunk_index) DO UPDATE" in upsert_sql
+    upsert_sql, upsert_params = executed[3]
+    assert "ON CONFLICT (workspace_id, source_path, chunk_index) DO UPDATE" in upsert_sql
+    assert upsert_params[0][0] == "default"
     assert upsert_params[0][-1] == "[0.2,0.4,0.6]"
 
     # search statement
-    search_sql, search_params = executed[3]
+    search_sql, search_params = executed[4]
     assert "1 - (embedding <=> %s::vector) AS score" in search_sql
+    assert "WHERE workspace_id = %s" in search_sql
     assert "ORDER BY embedding <=> %s::vector" in search_sql
-    assert search_params == ("[0.2,0.4,0.6]", "[0.2,0.4,0.6]", 3)
+    assert search_params == ("[0.2,0.4,0.6]", "default", "[0.2,0.4,0.6]", 3)
 
     assert len(results) == 1
     assert results[0].source_path == "docs/rag.md"
@@ -433,11 +437,13 @@ def test_rag_ingest_search_and_grounded_ask_end_to_end(
     rag_service = RAGService(embedding_client=embedder, vector_store=store, settings=settings)
     llm_client = _CapturingLLMClient()
 
+    workspace_manager = WorkspaceManager(initial_workspace=tmp_path, base_dir=tmp_path.parent)
+    app.dependency_overrides[get_workspace_manager] = lambda: workspace_manager
     app.dependency_overrides[get_rag_service] = lambda: rag_service
     app.dependency_overrides[get_llm_client] = lambda: llm_client
 
     # Ingest directory
-    ingest_resp = client.post("/api/v1/ingest", json={"directory": str(tmp_path)})
+    ingest_resp = client.post("/api/v1/ingest", json={"directory": "."})
     assert ingest_resp.status_code == 200
     assert ingest_resp.json() == {
         "files_indexed": 2,

@@ -8,7 +8,7 @@ from typing import Any
 from pydantic import BaseModel, Field, ValidationError
 
 from app.agents.permissions import ToolPermissionError, ToolPermissionPolicy
-from app.core.tracing import record_span, record_tool_outcome
+from app.core.tracing import record_span, record_tool_outcome, sanitize_detail
 from app.mcp.tools import ToolSecurityError, WorkspaceToolbox
 from app.retrieval.rag_service import RAGService
 from app.services.llm_client import LLMError, ToolDefinition
@@ -241,7 +241,10 @@ class ToolRegistry:
             return ToolExecutionOutcome(
                 ok=True,
                 output_json=bounded,
-                result_preview=_truncate_text(bounded, _PREVIEW_MAX_CHARS),
+                result_preview=sanitize_detail(
+                    _truncate_text(bounded, _PREVIEW_MAX_CHARS),
+                    max_len=_PREVIEW_MAX_CHARS,
+                ),
                 duration_ms=duration_ms,
             )
         except TimeoutError:
@@ -283,7 +286,10 @@ class ToolRegistry:
         return ToolExecutionOutcome(
             ok=False,
             output_json=serialized,
-            result_preview=_truncate_text(serialized, _PREVIEW_MAX_CHARS),
+            result_preview=sanitize_detail(
+                _truncate_text(serialized, _PREVIEW_MAX_CHARS),
+                max_len=_PREVIEW_MAX_CHARS,
+            ),
             duration_ms=duration_ms,
         )
 
@@ -336,7 +342,11 @@ class ToolRegistry:
             if self.rag_service is None:
                 raise ValueError("search_docs tool is not enabled for this session.")
             args = _SearchDocsArgs.model_validate(raw_args)
-            chunks = await self.rag_service.search(query=args.query, top_k=args.top_k)
+            chunks = await self.rag_service.search(
+                query=args.query,
+                top_k=args.top_k,
+                workspace_id=str(self.toolbox.workspace_root),
+            )
             return {
                 "query": args.query,
                 "results": [

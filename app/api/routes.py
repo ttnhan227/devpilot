@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 import json
-from pathlib import Path
+import time
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -43,8 +43,18 @@ from app.core.runtime_settings import (
     get_runtime_settings_store,
     mask_api_key,
 )
-from app.core.tracing import RequestTrace, TraceStore, TraceSummaryResponse, get_trace_store, record_error_code
-from app.core.workspaces import WorkspaceManager, get_workspace_manager
+from app.core.tracing import (
+    RequestTrace,
+    TraceStore,
+    TraceSummaryResponse,
+    bind_trace,
+    defer_current_trace,
+    end_trace,
+    get_trace_store,
+    record_error_code,
+    sanitize_detail,
+)
+from app.core.workspaces import WorkspaceManager, WorkspaceNotAllowedError, get_workspace_manager
 from app.evals import EvalReport, EvaluationRunner
 from app.mcp.inspector import inspect_workspace
 from app.mcp.tools import ListFilesResult, ReadFileResult, ToolSecurityError, WorkspaceToolbox
@@ -82,6 +92,7 @@ async def ask(
     payload: AskRequest,
     client: LLMClient = Depends(get_llm_client),
     rag_service: RAGService = Depends(get_rag_service),
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
 ) -> AskResponse:
     """Ask a developer question, optionally grounded with retrieved RAG citations."""
     if not payload.use_rag:
@@ -91,6 +102,7 @@ async def ask(
         question=payload.question,
         existing_context=payload.project_context,
         top_k=payload.top_k,
+        workspace_id=str(workspace_manager.active_workspace),
     )
     enriched_request = payload.model_copy(update={"project_context": grounded_context})
     response = await client.ask(enriched_request)
@@ -103,6 +115,7 @@ async def ask(
     tags=["rag"],
     responses={
         400: {"model": ErrorResponse, "description": "Directory does not exist or is invalid."},
+        403: {"model": ErrorResponse, "description": "Directory escapes the active workspace."},
         502: {"model": ErrorResponse, "description": "Malformed embedding or upstream error."},
         503: {"model": ErrorResponse, "description": "LLM API key is not configured."},
         504: {"model": ErrorResponse, "description": "Embedding request timed out."},
@@ -113,17 +126,24 @@ async def ingest(
     rag_service: RAGService = Depends(get_rag_service),
     workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
 ) -> IngestResponse:
-    """Chunk, embed, and upsert UTF-8 files from a local directory into the vector store."""
-    raw_dir = Path(payload.directory)
-    target_dir = (
-        str(raw_dir)
-        if raw_dir.is_absolute()
-        else str((workspace_manager.active_workspace / raw_dir).resolve())
-    )
+    """Chunk, embed, and upsert UTF-8 files from a directory strictly inside the active workspace."""
+    cleaned_dir = payload.directory.strip()
+    if cleaned_dir.startswith(("\\\\", "//")):
+        raise WorkspaceNotAllowedError(f"UNC or network path is not allowed: {payload.directory}")
+
+    toolbox = WorkspaceToolbox(workspace_manager.active_workspace)
+    try:
+        resolved_target = toolbox.resolve_safe_path(cleaned_dir, check_sensitive=False)
+    except ToolSecurityError as exc:
+        raise WorkspaceNotAllowedError(str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     try:
         return await rag_service.ingest_directory(
-            directory=target_dir,
+            directory=str(resolved_target),
             extensions=payload.extensions,
+            workspace_id=str(workspace_manager.active_workspace),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -142,9 +162,14 @@ async def ingest(
 async def search(
     payload: SearchRequest,
     rag_service: RAGService = Depends(get_rag_service),
+    workspace_manager: WorkspaceManager = Depends(get_workspace_manager),
 ) -> SearchResponse:
-    """Embed a query and return top-K semantically similar chunks."""
-    chunks = await rag_service.search(query=payload.query, top_k=payload.top_k)
+    """Embed a query and return top-K semantically similar chunks for the active workspace."""
+    chunks = await rag_service.search(
+        query=payload.query,
+        top_k=payload.top_k,
+        workspace_id=str(workspace_manager.active_workspace),
+    )
     return SearchResponse(
         query=payload.query,
         results=[
@@ -190,16 +215,22 @@ async def investigate(
 async def investigate_stream(
     payload: InvestigateRequest,
     agent: InvestigationAgent = Depends(get_investigation_agent),
+    trace_store: TraceStore = Depends(get_trace_store),
 ) -> StreamingResponse:
     """Stream live step_start, tool_result, and final SSE events for an investigation."""
+    active_trace = defer_current_trace()
+    stream_started = time.perf_counter()
 
     async def event_stream() -> AsyncIterator[str]:
+        trace_token = bind_trace(active_trace)
+        had_error = False
         queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
 
         async def _emit(event: dict[str, Any]) -> None:
             await queue.put(event)
 
         async def _run() -> None:
+            nonlocal had_error
             try:
                 result = await agent.investigate(
                     question=payload.question,
@@ -210,12 +241,24 @@ async def investigate_stream(
                 )
                 await queue.put({"type": "final", "response": result.model_dump()})
             except LLMError as exc:
+                had_error = True
                 record_error_code(exc.error_code)
-                await queue.put({"type": "error", "error": exc.error_code, "detail": exc.detail})
+                await queue.put(
+                    {
+                        "type": "error",
+                        "error": exc.error_code,
+                        "detail": sanitize_detail(exc.detail),
+                    }
+                )
             except Exception as exc:
+                had_error = True
                 record_error_code(type(exc).__name__)
                 await queue.put(
-                    {"type": "error", "error": type(exc).__name__, "detail": str(exc)}
+                    {
+                        "type": "error",
+                        "error": type(exc).__name__,
+                        "detail": sanitize_detail(str(exc)),
+                    }
                 )
             finally:
                 await queue.put(None)
@@ -230,6 +273,13 @@ async def investigate_stream(
         finally:
             if not task.done():
                 task.cancel()
+            duration_ms = (time.perf_counter() - stream_started) * 1000.0
+            end_trace(trace_token)
+            if active_trace is not None:
+                status_label = "error" if had_error else "ok"
+                trace_store.add(
+                    active_trace.to_model(duration_ms=duration_ms, status=status_label)
+                )
 
     return StreamingResponse(
         event_stream(),
@@ -320,10 +370,7 @@ async def run_evaluations(
     settings: Settings = Depends(get_settings),
 ) -> EvalReport:
     """Run DevPilot's golden evaluation dataset in offline or live mode."""
-    runner = EvaluationRunner(
-        workspace_root=settings.resolved_workspace_root,
-        settings=settings,
-    )
+    runner = EvaluationRunner(settings=settings)
     return await runner.run(mode=payload.mode)
 
 
@@ -477,6 +524,8 @@ async def update_runtime_settings(
         llm_api_key=payload.llm_api_key,
         clear_api_key=payload.clear_api_key,
         agent_max_steps=payload.agent_max_steps,
+        current_base_url=settings.resolved_base_url,
+        allow_private_urls=settings.allow_private_llm_urls,
     )
     updated = store.apply_to(settings)
     return _runtime_settings_response(updated)

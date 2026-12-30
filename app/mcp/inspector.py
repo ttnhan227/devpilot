@@ -1,5 +1,6 @@
 """Fast, deterministic, read-only workspace scanner powering the Bento Command Dashboard."""
 
+import os
 from pathlib import Path
 import re
 
@@ -11,7 +12,7 @@ from app.api.schemas import (
     WorkspaceStats,
 )
 from app.core.config import Settings
-from app.mcp.tools import WorkspaceToolbox
+from app.mcp.tools import DEFAULT_IGNORED_DIRS, _read_git_branch, is_sensitive_path
 
 _SOURCE_EXTENSIONS: frozenset[str] = frozenset(
     {
@@ -259,60 +260,92 @@ def inspect_workspace(
     workspace_root: Path,
     settings: Settings,
 ) -> WorkspaceReportResponse:
-    """Scan workspace_root deterministically using WorkspaceToolbox (zero LLM or shell calls)."""
-    toolbox = WorkspaceToolbox(
-        workspace_root,
-        max_file_bytes=settings.mcp_max_file_bytes,
-        max_search_results=settings.mcp_max_search_results,
-    )
-    overview = toolbox.project_overview()
-    listed = toolbox.list_files()
-    entries = [(f.path, f.size_bytes) for f in listed.files]
-    file_paths = [path for path, _ in entries]
+    """Scan workspace_root deterministically in a single walk (zero LLM or shell calls)."""
+    root = Path(workspace_root).resolve()
+    if not root.exists() or not root.is_dir():
+        raise ValueError(f"Workspace root does not exist: {workspace_root}")
 
+    workspace_name = root.name
+    _git_detected, git_branch = _read_git_branch(root)
+
+    entries: list[tuple[str, int]] = []
+    file_paths: list[str] = []
+    extension_counts: dict[str, int] = {}
     source_files = 0
     test_files = 0
     doc_files = 0
     large_files: list[tuple[int, str]] = []
     todo_hotspots: list[tuple[int, str]] = []
-
     scanned = 0
-    for rel_path, _size in entries:
-        ext = Path(rel_path).suffix.lower()
-        name_lower = Path(rel_path).name.lower()
-        is_test = _is_test_path(rel_path)
-        if is_test:
-            test_files += 1
-        elif ext in _DOC_EXTENSIONS and not name_lower.startswith("requirements"):
-            doc_files += 1
-        elif ext in _SOURCE_EXTENSIONS:
-            source_files += 1
 
-        if scanned >= _MAX_FILES_TO_SCAN or (ext not in _SOURCE_EXTENSIONS and ext not in _DOC_EXTENSIONS):
-            continue
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(name for name in dirnames if name not in DEFAULT_IGNORED_DIRS)
+        current_dir = Path(dirpath)
 
-        text = _read_text_bounded(toolbox.workspace_root / rel_path)
-        if text is None:
-            continue
-        scanned += 1
+        for filename in sorted(filenames):
+            file_path = current_dir / filename
+            try:
+                resolved_file = file_path.resolve(strict=True)
+            except OSError:
+                continue
 
-        line_count = len(text.splitlines())
-        if ext in _SOURCE_EXTENSIONS and not is_test and line_count > _LARGE_FILE_THRESHOLD:
-            large_files.append((line_count, rel_path))
+            if not resolved_file.is_relative_to(root):
+                continue
 
-        todo_matches = _TODO_PATTERN.findall(text)
-        if todo_matches:
-            todo_hotspots.append((len(todo_matches), rel_path))
+            rel_walked = file_path.relative_to(root)
+            rel_resolved = resolved_file.relative_to(root)
+            if is_sensitive_path(rel_walked) or is_sensitive_path(rel_resolved):
+                continue
 
-    summary, has_readme = _extract_readme_summary(
-        toolbox.workspace_root,
-        overview.workspace_name,
-        overview.total_files,
+            try:
+                size_bytes = resolved_file.stat().st_size
+            except OSError:
+                continue
+
+            rel_path = rel_walked.as_posix()
+            entries.append((rel_path, size_bytes))
+            file_paths.append(rel_path)
+
+            ext = file_path.suffix.lower() or "(no ext)"
+            extension_counts[ext] = extension_counts.get(ext, 0) + 1
+
+            name_lower = filename.lower()
+            is_test = _is_test_path(rel_path)
+            if is_test:
+                test_files += 1
+            elif ext in _DOC_EXTENSIONS and not name_lower.startswith("requirements"):
+                doc_files += 1
+            elif ext in _SOURCE_EXTENSIONS:
+                source_files += 1
+
+            if scanned >= _MAX_FILES_TO_SCAN or (
+                ext not in _SOURCE_EXTENSIONS and ext not in _DOC_EXTENSIONS
+            ):
+                continue
+
+            text = _read_text_bounded(resolved_file)
+            if text is None:
+                continue
+            scanned += 1
+
+            line_count = len(text.splitlines())
+            if ext in _SOURCE_EXTENSIONS and not is_test and line_count > _LARGE_FILE_THRESHOLD:
+                large_files.append((line_count, rel_path))
+
+            todo_matches = _TODO_PATTERN.findall(text)
+            if todo_matches:
+                todo_hotspots.append((len(todo_matches), rel_path))
+
+    total_files = len(entries)
+    sorted_extensions = dict(
+        sorted(extension_counts.items(), key=lambda item: (-item[1], item[0]))
     )
+
+    summary, has_readme = _extract_readme_summary(root, workspace_name, total_files)
     technologies, integrations = _detect_technologies_and_integrations(
-        toolbox.workspace_root,
+        root,
         file_paths,
-        overview.file_counts_by_extension,
+        sorted_extensions,
     )
 
     findings: list[WorkspaceFinding] = []
@@ -351,7 +384,7 @@ def inspect_workspace(
                 severity="warning",
                 title="Missing README.md",
                 detail="No top-level README.md was found to document setup and architecture.",
-                suggested_prompt=f"Inspect {overview.workspace_name} and draft a concise README outline based on actual code.",
+                suggested_prompt=f"Inspect {workspace_name} and draft a concise README outline based on actual code.",
             )
         )
 
@@ -361,7 +394,7 @@ def inspect_workspace(
                 severity="info",
                 title="No GitHub Actions CI workflow detected",
                 detail="No .github/workflows/*.yml pipeline was found in this workspace.",
-                suggested_prompt=f"Check how {overview.workspace_name} is built and tested, and propose a minimal CI workflow.",
+                suggested_prompt=f"Check how {workspace_name} is built and tested, and propose a minimal CI workflow.",
             )
         )
 
@@ -371,7 +404,7 @@ def inspect_workspace(
                 severity="warning",
                 title="No automated tests detected",
                 detail="No test files were found under tests/ or matching standard test naming patterns.",
-                suggested_prompt=f"Identify the highest-risk modules in {overview.workspace_name} that need unit tests first.",
+                suggested_prompt=f"Identify the highest-risk modules in {workspace_name} that need unit tests first.",
             )
         )
     elif source_files >= 5 and (test_files / source_files) < 0.15:
@@ -380,11 +413,11 @@ def inspect_workspace(
                 severity="info",
                 title="Low test-to-source file ratio",
                 detail=f"Detected {test_files} test file(s) across {source_files} source files.",
-                suggested_prompt=f"Audit test coverage gaps in {overview.workspace_name} and suggest prioritized tests.",
+                suggested_prompt=f"Audit test coverage gaps in {workspace_name} and suggest prioritized tests.",
             )
         )
 
-    name = overview.workspace_name
+    name = workspace_name
     second_prompt = (
         f"Inspect {large_files[0][1]} ({large_files[0][0]} lines) for refactoring opportunities."
         if large_files
@@ -397,9 +430,9 @@ def inspect_workspace(
         f"Review test coverage and missing edge cases in {name}.",
     ]
 
-    top_extensions = dict(list(overview.file_counts_by_extension.items())[:8])
+    top_extensions = dict(list(sorted_extensions.items())[:8])
     stats = WorkspaceStats(
-        total_files=overview.total_files,
+        total_files=total_files,
         source_files=source_files,
         test_files=test_files,
         doc_files=doc_files,
@@ -420,8 +453,8 @@ def inspect_workspace(
 
     return WorkspaceReportResponse(
         workspace_name=name,
-        workspace_path=str(toolbox.workspace_root),
-        git_branch=overview.git_branch,
+        workspace_path=str(root),
+        git_branch=git_branch,
         summary=summary,
         technologies=technologies,
         integrations=integrations,

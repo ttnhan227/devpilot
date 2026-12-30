@@ -251,7 +251,7 @@ def test_tool_call_budget_cap_halts_excessive_calls(
         [
             AgentTurnResult(
                 tool_calls=[
-                    ToolCall(id=f"b{i}", name="project_overview", arguments={})
+                    ToolCall(id=f"b{i}", name="search_code", arguments={"query": f"q{i}"})
                     for i in range(5)
                 ],
                 provider="gemini",
@@ -284,7 +284,13 @@ async def test_tool_execution_timeout_returns_structured_error(tmp_path: Path) -
     workspace = _build_workspace(tmp_path / "repo")
 
     class _SlowRAGService:
-        async def search(self, query: str, top_k: int | None = None) -> list[object]:
+        async def search(
+            self,
+            query: str,
+            top_k: int | None = None,
+            *,
+            workspace_id: str = "default",
+        ) -> list[object]:
             await asyncio.sleep(0.25)
             return []
 

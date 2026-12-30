@@ -19,6 +19,15 @@ DEFAULT_IGNORED_DIRS: frozenset[str] = frozenset(
         ".pytest_cache",
         ".mypy_cache",
         ".ruff_cache",
+        "dist",
+        "build",
+        ".next",
+        "target",
+        "coverage",
+        "vendor",
+        ".audit",
+        ".scratch",
+        "test-results",
     }
 )
 
@@ -120,16 +129,40 @@ class GitDiffResult(BaseModel):
     note: str | None = None
 
 
+_SENSITIVE_FILENAMES: frozenset[str] = frozenset(
+    {
+        ".env",
+        "id_rsa",
+        "id_ed25519",
+        "credentials.json",
+        "appsettings.development.json",
+        "appsettings.production.json",
+        "local.settings.json",
+        ".npmrc",
+        ".pypirc",
+        ".netrc",
+    }
+)
+_SENSITIVE_SUFFIXES: tuple[str, ...] = (".pem", ".key", ".ppk", ".p12", ".pfx", ".jks", ".env")
+
+
 def is_sensitive_path(rel_path: Path) -> bool:
-    """Return True if a relative workspace path refers to a secret or git internal file."""
+    """Return True if a relative workspace path refers to a secret, ADS, or git internal file."""
+    if any(":" in part for part in rel_path.parts):
+        return True
+
     lower_parts = [part.lower() for part in rel_path.parts]
     if ".git" in lower_parts:
         return True
 
     filename = rel_path.name.lower()
-    if filename == ".env" or (filename.startswith(".env.") and filename != ".env.example"):
+    if filename in _SENSITIVE_FILENAMES:
         return True
-    if filename.endswith(".pem") or filename.endswith(".key"):
+    if filename.startswith(".env.") and filename != ".env.example":
+        return True
+    if filename.startswith("service-account") and filename.endswith(".json"):
+        return True
+    if filename.endswith(_SENSITIVE_SUFFIXES):
         return True
     return False
 
@@ -190,6 +223,8 @@ class WorkspaceToolbox:
             raise ValueError("path must not be blank")
 
         raw = Path(cleaned)
+        if not raw.is_absolute() and ":" in cleaned:
+            raise ToolSecurityError(f"Alternate data stream or colon path is blocked: {target_path}")
         if raw.is_absolute():
             resolved = raw.resolve(strict=False)
         else:
@@ -199,6 +234,10 @@ class WorkspaceToolbox:
             raise ToolSecurityError(f"Path escapes workspace root: {target_path}")
 
         rel_path = resolved.relative_to(self.workspace_root)
+        if any(":" in part for part in rel_path.parts):
+            raise ToolSecurityError(
+                f"Alternate data stream or colon path is blocked: {rel_path.as_posix()}"
+            )
         if ".git" in [part.lower() for part in rel_path.parts]:
             raise ToolSecurityError(
                 f"Access to git internal path is blocked: {rel_path.as_posix()}"
@@ -237,7 +276,8 @@ class WorkspaceToolbox:
                     continue
 
                 rel_from_root = file_path.relative_to(self.workspace_root)
-                if is_sensitive_path(rel_from_root):
+                rel_resolved = resolved_file.relative_to(self.workspace_root)
+                if is_sensitive_path(rel_from_root) or is_sensitive_path(rel_resolved):
                     continue
 
                 rel_posix = rel_from_root.as_posix()
@@ -353,7 +393,8 @@ class WorkspaceToolbox:
                 continue
 
             rel_from_root = file_path.relative_to(self.workspace_root)
-            if is_sensitive_path(rel_from_root):
+            rel_resolved = resolved_file.relative_to(self.workspace_root)
+            if is_sensitive_path(rel_from_root) or is_sensitive_path(rel_resolved):
                 continue
 
             rel_posix = rel_from_root.as_posix()
@@ -364,11 +405,13 @@ class WorkspaceToolbox:
                 continue
 
             try:
+                if resolved_file.stat().st_size > self.max_file_bytes * 8:
+                    continue
                 raw = resolved_file.read_bytes()
             except OSError:
                 continue
 
-            if b"\x00" in raw or len(raw) > self.max_file_bytes * 8:
+            if b"\x00" in raw:
                 continue
 
             try:
@@ -469,7 +512,7 @@ class WorkspaceToolbox:
 
         def _run_git(args: list[str]) -> str:
             completed = subprocess.run(
-                args,
+                ["git", "-c", "core.fsmonitor=false", "-c", "diff.external=", *args],
                 cwd=self.workspace_root,
                 capture_output=True,
                 text=True,
@@ -482,9 +525,9 @@ class WorkspaceToolbox:
             return completed.stdout.strip()
 
         try:
-            status_short = _run_git(["git", "status", "--short"])
-            diff_stat = _run_git(["git", "diff", "--stat"])
-            raw_diff = _run_git(["git", "diff"])
+            status_short = _run_git(["status", "--short"])
+            diff_stat = _run_git(["diff", "--no-ext-diff", "--stat"])
+            raw_diff = _run_git(["diff", "--no-ext-diff"])
         except FileNotFoundError:
             return GitDiffResult(
                 is_git_repo=True,

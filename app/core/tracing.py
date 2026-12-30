@@ -16,10 +16,12 @@ from app.core.config import Settings, get_settings
 
 SpanKind = Literal["llm", "tool", "rag"]
 
-_SECRET_PATTERNS = (
-    re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE),
-    re.compile(r"(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,;]+", re.IGNORECASE),
-    re.compile(r"(api[_-]?key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,;]+", re.IGNORECASE),
+_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(x-goog-api-key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,;]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"(api[_-]?key['\"]?\s*[:=]\s*['\"]?)[^'\"\s,;]+", re.IGNORECASE), r"\1[REDACTED]"),
+    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}"), "[REDACTED]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{20,}"), "[REDACTED]"),
 )
 
 
@@ -31,8 +33,8 @@ def _utc_now_iso() -> str:
 def sanitize_detail(text: str, *, max_len: int = 240) -> str:
     """Redact common secret patterns and bound span/error detail length."""
     cleaned = text.replace("\n", " ").strip()
-    for pattern in _SECRET_PATTERNS:
-        cleaned = pattern.sub(r"\1[REDACTED]", cleaned)
+    for pattern, replacement in _SECRET_PATTERNS:
+        cleaned = pattern.sub(replacement, cleaned)
     if len(cleaned) <= max_len:
         return cleaned
     return cleaned[: max(0, max_len - 3)] + "..."
@@ -88,6 +90,7 @@ class _ActiveTrace:
     tool_calls_failed: int = 0
     error_code: str | None = None
     spans: list[TraceSpan] = field(default_factory=list)
+    deferred: bool = False
 
     def to_model(self, *, duration_ms: float, status: Literal["ok", "error"]) -> RequestTrace:
         return RequestTrace(
@@ -123,6 +126,19 @@ def start_trace(endpoint: str) -> tuple[_ActiveTrace, Token[_ActiveTrace | None]
 def end_trace(token: Token[_ActiveTrace | None]) -> None:
     """Restore the previous trace context variable token."""
     _current_trace.reset(token)
+
+
+def defer_current_trace() -> _ActiveTrace | None:
+    """Mark the active trace as deferred so a streaming generator finalizes it."""
+    active = _current_trace.get()
+    if active is not None:
+        active.deferred = True
+    return active
+
+
+def bind_trace(active: _ActiveTrace | None) -> Token[_ActiveTrace | None]:
+    """Bind an existing trace instance to the current async context."""
+    return _current_trace.set(active)
 
 
 def get_current_trace() -> _ActiveTrace | None:

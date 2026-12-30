@@ -64,6 +64,11 @@ def create_mcp_server(
         """Return a read-only overview of directories, extensions, manifests, stacks, and git branch."""
         return toolbox.project_overview().model_dump()
 
+    @server.tool()
+    def git_status_and_diff(max_chars: int = 8000) -> dict[str, Any]:
+        """Inspect uncommitted git status (--short), diff --stat, and a truncated git diff patch (read-only)."""
+        return toolbox.git_status_and_diff(max_chars=max_chars).model_dump()
+
     return server
 
 
