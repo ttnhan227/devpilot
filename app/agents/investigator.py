@@ -1,8 +1,9 @@
 """Bounded multi-step tool-calling investigation agent with permissions and tracing."""
 
+from collections.abc import Awaitable, Callable
 import re
 import time
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import ValidationError
 
@@ -121,8 +122,9 @@ class InvestigationAgent:
         conversation_id: str | None = None,
         max_steps: int | None = None,
         allowed_tools: list[str] | None = None,
+        on_event: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
     ) -> InvestigateResponse:
-        """Run up to max_steps tool-calling turns with narrowed permissions and call budget."""
+        """Run up to max_steps tool-calling turns with narrowed permissions and optional streaming."""
         requested = max_steps if max_steps is not None else self.settings.agent_max_steps
         budget = max(1, min(requested, HARD_MAX_STEPS))
         effective_policy = self.tool_registry.permission_policy.narrow(allowed_tools)
@@ -137,6 +139,8 @@ class InvestigationAgent:
         last_model = self.settings.llm_model
 
         for step in range(1, budget + 1):
+            if on_event is not None:
+                await on_event({"type": "step_start", "step": step, "max_steps": budget})
             llm_spans_before = current_llm_span_count()
             turn_started = time.perf_counter()
             turn = await self.llm_client.run_tool_turn(
@@ -183,6 +187,17 @@ class InvestigationAgent:
                             duration_ms=outcome.duration_ms,
                         )
                     )
+                    if on_event is not None:
+                        await on_event(
+                            {
+                                "type": "tool_result",
+                                "step": step,
+                                "tool_name": call.name,
+                                "ok": outcome.ok,
+                                "duration_ms": outcome.duration_ms,
+                                "result_preview": outcome.result_preview,
+                            }
+                        )
                     messages.append(
                         AgentMessage(
                             role="tool",

@@ -329,3 +329,25 @@ class WorkspaceReportResponse(BaseModel):
     suggested_prompts: list[str]
     key_files: list[WorkspaceFileItem]
     runtime: WorkspaceRuntimeInfo
+
+
+class RuntimeSettingsResponse(BaseModel):
+    """Sanitized runtime provider/model configuration (never exposes raw API keys)."""
+
+    llm_provider: Literal["gemini", "openai", "openai-compatible"]
+    llm_model: str
+    llm_base_url: str | None = None
+    has_api_key: bool
+    api_key_masked: str | None = None
+    agent_max_steps: int
+
+
+class RuntimeSettingsUpdateRequest(BaseModel):
+    """Partial in-memory runtime settings update from the Workbench Settings modal."""
+
+    llm_provider: Literal["gemini", "openai", "openai-compatible"] | None = None
+    llm_model: str | None = None
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    clear_api_key: bool = False
+    agent_max_steps: int | None = Field(default=None, ge=1, le=10)

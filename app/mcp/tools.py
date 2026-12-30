@@ -3,6 +3,7 @@
 import fnmatch
 import os
 from pathlib import Path
+import subprocess
 
 from pydantic import BaseModel
 
@@ -105,6 +106,18 @@ class ProjectOverviewResult(BaseModel):
     detected_stacks: list[str]
     git_detected: bool
     git_branch: str | None
+
+
+class GitDiffResult(BaseModel):
+    """Structured read-only git status and diff summary for the active workspace."""
+
+    is_git_repo: bool
+    branch: str | None = None
+    status_short: str = ""
+    diff_stat: str = ""
+    diff_patch: str = ""
+    truncated: bool = False
+    note: str | None = None
 
 
 def is_sensitive_path(rel_path: Path) -> bool:
@@ -439,4 +452,59 @@ class WorkspaceToolbox:
             detected_stacks=sorted(detected_stacks),
             git_detected=git_detected,
             git_branch=git_branch,
+        )
+
+    def git_status_and_diff(self, max_chars: int = 8000) -> GitDiffResult:
+        """Run hardcoded read-only git status/diff commands inside workspace_root (zero shell)."""
+        if max_chars <= 0:
+            raise ValueError("max_chars must be > 0")
+        capped_chars = min(max_chars, 32000)
+
+        git_detected, git_branch = _read_git_branch(self.workspace_root)
+        if not git_detected:
+            return GitDiffResult(
+                is_git_repo=False,
+                note="Workspace is not a git repository.",
+            )
+
+        def _run_git(args: list[str]) -> str:
+            completed = subprocess.run(
+                args,
+                cwd=self.workspace_root,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=5,
+                shell=False,
+                check=False,
+            )
+            return completed.stdout.strip()
+
+        try:
+            status_short = _run_git(["git", "status", "--short"])
+            diff_stat = _run_git(["git", "diff", "--stat"])
+            raw_diff = _run_git(["git", "diff"])
+        except FileNotFoundError:
+            return GitDiffResult(
+                is_git_repo=True,
+                branch=git_branch,
+                note="git executable is not available on PATH.",
+            )
+        except subprocess.TimeoutExpired:
+            return GitDiffResult(
+                is_git_repo=True,
+                branch=git_branch,
+                note="git command timed out after 5s.",
+            )
+
+        truncated = len(raw_diff) > capped_chars
+        patch = raw_diff[:capped_chars] if truncated else raw_diff
+        return GitDiffResult(
+            is_git_repo=True,
+            branch=git_branch,
+            status_short=status_short,
+            diff_stat=diff_stat,
+            diff_patch=patch,
+            truncated=truncated,
         )

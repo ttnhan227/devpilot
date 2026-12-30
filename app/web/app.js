@@ -540,7 +540,7 @@
     }
   }
 
-  // Tab 1: Investigate
+  // Tab 1: Investigate (Live SSE Streaming)
   const invForm = document.getElementById("investigate-form");
   const invConvInput = document.getElementById("inv-conversation-id");
   const invResult = document.getElementById("inv-result");
@@ -552,6 +552,30 @@
     invConvInput.value = "";
     invStatus.textContent = "Started new conversation";
   });
+
+  function renderLiveToolCard(event) {
+    const statusPill = el("span", {
+      class: event.ok ? "pill pill-ok mono" : "pill pill-err mono",
+      text: event.ok ? "OK" : "BLOCKED",
+    });
+    return el(
+      "details",
+      { class: "trace-step" },
+      el(
+        "summary",
+        {},
+        el("span", { class: "pill mono", text: `step ${event.step}` }),
+        el("strong", { class: "mono", text: event.tool_name }),
+        statusPill,
+        el("span", { class: "muted mono", text: `${event.duration_ms} ms` })
+      ),
+      el(
+        "div",
+        { class: "trace-step-body" },
+        el("pre", { class: "code-block", text: event.result_preview || "" })
+      )
+    );
+  }
 
   invForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -570,18 +594,83 @@
       allowed_tools: checkedTools.length === allToolsCount ? null : checkedTools,
     };
 
+    clearError();
     invSubmit.disabled = true;
     invSpinner.hidden = false;
-    invStatus.textContent = "Investigating...";
+    invStatus.textContent = "Connecting stream...";
+
+    const liveBanner = el("div", { class: "pill-row" }, el("span", { class: "pill pill-indigo mono", text: "Starting investigation..." }));
+    const liveFeed = el("div", { class: "live-stream-feed" });
+    invResult.replaceChildren(liveBanner, liveFeed);
+
     try {
-      const { data, traceId } = await apiFetch("/api/v1/investigate", {
+      const response = await fetch("/api/v1/investigate/stream", {
         method: "POST",
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
-      invConvInput.value = data.conversation_id;
-      invStatus.textContent = `Done (${data.steps_used} steps)`;
-      renderInvestigateResult(data, traceId);
-    } catch {
+      const traceId = response.headers.get("X-Trace-Id") || "";
+      if (!response.ok || !response.body) {
+        let detail = response.statusText || "Stream failed";
+        try {
+          const errJson = await response.json();
+          if (errJson && errJson.detail) detail = String(errJson.detail);
+        } catch {
+          // Ignore parse failure
+        }
+        showError(`http_${response.status}`, detail);
+        invStatus.textContent = "Failed";
+        return;
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        const frames = buffer.split("\n\n");
+        buffer = frames.pop() || "";
+
+        for (const frame of frames) {
+          const dataLine = frame
+            .split("\n")
+            .find((line) => line.startsWith("data:"));
+          if (!dataLine) continue;
+          const rawJson = dataLine.slice(5).trim();
+          if (!rawJson) continue;
+          const evt = JSON.parse(rawJson);
+
+          if (evt.type === "step_start") {
+            invStatus.textContent = `Step ${evt.step} / ${evt.max_steps}...`;
+            liveBanner.replaceChildren(
+              el("span", {
+                class: "pill pill-indigo mono",
+                text: `Step ${evt.step} / ${evt.max_steps} running...`,
+              }),
+              traceJumpButton(traceId)
+            );
+          } else if (evt.type === "tool_result") {
+            liveFeed.append(renderLiveToolCard(evt));
+          } else if (evt.type === "final") {
+            invConvInput.value = evt.response.conversation_id;
+            invStatus.textContent = `Done (${evt.response.steps_used} steps)`;
+            renderInvestigateResult(evt.response, traceId);
+          } else if (evt.type === "error") {
+            let detail = evt.detail || "Investigation failed.";
+            if (evt.error === "llm_not_configured") {
+              detail += " (Click Settings in the top bar to configure a provider & API key.)";
+            }
+            showError(evt.error || "stream_error", detail);
+            invStatus.textContent = "Failed";
+          }
+        }
+      }
+    } catch (err) {
+      showError("stream_error", `Investigation stream failed: ${err.message}`);
       invStatus.textContent = "Failed";
     } finally {
       invSubmit.disabled = false;
@@ -985,6 +1074,86 @@
 
     tables.hidden = false;
   }
+
+  // Runtime Settings Modal (<dialog> with light-dismiss fallback)
+  const settingsDialog = document.getElementById("settings-dialog");
+  const settingsForm = document.getElementById("settings-form");
+  const setProvider = document.getElementById("set-provider");
+  const setModel = document.getElementById("set-model");
+  const setBaseUrl = document.getElementById("set-base-url");
+  const setApiKey = document.getElementById("set-api-key");
+  const setKeyHint = document.getElementById("set-key-hint");
+  const setClearKey = document.getElementById("set-clear-key");
+  const setMaxSteps = document.getElementById("set-max-steps");
+  const settingsStatus = document.getElementById("settings-status");
+  const settingsSaveBtn = document.getElementById("settings-save-btn");
+
+  async function openSettingsModal() {
+    settingsStatus.textContent = "";
+    setApiKey.value = "";
+    setClearKey.checked = false;
+    try {
+      const { data } = await apiFetch("/api/v1/settings");
+      setProvider.value = data.llm_provider;
+      setModel.value = data.llm_model;
+      setBaseUrl.value = data.llm_base_url || "";
+      setMaxSteps.value = String(data.agent_max_steps);
+      setKeyHint.textContent = data.has_api_key
+        ? `Current key: ${data.api_key_masked}`
+        : "No API key currently configured.";
+    } catch {
+      setKeyHint.textContent = "Unable to load current settings.";
+    }
+    settingsDialog.showModal();
+  }
+
+  document.getElementById("open-settings-btn").addEventListener("click", openSettingsModal);
+  document.getElementById("ov-open-settings").addEventListener("click", openSettingsModal);
+  document.getElementById("settings-close-btn").addEventListener("click", () => settingsDialog.close());
+
+  if (!("closedBy" in HTMLDialogElement.prototype)) {
+    settingsDialog.addEventListener("click", (event) => {
+      if (event.target !== settingsDialog) return;
+      const rect = settingsDialog.getBoundingClientRect();
+      const inside =
+        rect.top <= event.clientY &&
+        event.clientY <= rect.top + rect.height &&
+        rect.left <= event.clientX &&
+        event.clientX <= rect.left + rect.width;
+      if (!inside) {
+        settingsDialog.close();
+      }
+    });
+  }
+
+  settingsForm.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    settingsSaveBtn.disabled = true;
+    settingsStatus.textContent = "Saving...";
+    try {
+      const payload = {
+        llm_provider: setProvider.value,
+        llm_model: setModel.value.trim(),
+        llm_base_url: setBaseUrl.value.trim() || null,
+        agent_max_steps: Number(setMaxSteps.value) || 5,
+        clear_api_key: setClearKey.checked,
+      };
+      if (setApiKey.value.trim()) {
+        payload.llm_api_key = setApiKey.value.trim();
+      }
+      await apiFetch("/api/v1/settings", {
+        method: "PUT",
+        body: JSON.stringify(payload),
+      });
+      setApiKey.value = "";
+      settingsDialog.close();
+      await Promise.all([loadHealth(), loadOverview()]);
+    } catch {
+      settingsStatus.textContent = "Save failed";
+    } finally {
+      settingsSaveBtn.disabled = false;
+    }
+  });
 
   // Initial load: populate header, workspaces, and Overview Bento dashboard immediately
   Promise.all([loadHealth(), loadWorkspaces(), loadOverview()]);

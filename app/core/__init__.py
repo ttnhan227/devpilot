@@ -2,6 +2,11 @@
 
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging, get_logger
+from app.core.runtime_settings import (
+    RuntimeSettingsStore,
+    get_runtime_settings_store,
+    mask_api_key,
+)
 from app.core.tracing import (
     RequestTrace,
     SpanKind,
@@ -20,6 +25,7 @@ from app.core.workspaces import (
 
 __all__ = [
     "RequestTrace",
+    "RuntimeSettingsStore",
     "Settings",
     "SpanKind",
     "TraceSpan",
@@ -31,7 +37,9 @@ __all__ = [
     "WorkspaceNotFoundError",
     "configure_logging",
     "get_logger",
+    "get_runtime_settings_store",
     "get_settings",
     "get_trace_store",
     "get_workspace_manager",
+    "mask_api_key",
 ]

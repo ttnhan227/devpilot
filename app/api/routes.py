@@ -1,8 +1,13 @@
 """FastAPI route definitions for DevPilot."""
 
+import asyncio
+from collections.abc import AsyncIterator
+import json
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 
 from app.agents import (
     ConversationStore,
@@ -22,6 +27,8 @@ from app.api.schemas import (
     IngestResponse,
     InvestigateRequest,
     InvestigateResponse,
+    RuntimeSettingsResponse,
+    RuntimeSettingsUpdateRequest,
     SearchRequest,
     SearchResponse,
     SearchResultItem,
@@ -31,13 +38,18 @@ from app.api.schemas import (
     WorkspaceSelectRequest,
 )
 from app.core.config import Settings, get_settings
-from app.core.tracing import RequestTrace, TraceStore, TraceSummaryResponse, get_trace_store
+from app.core.runtime_settings import (
+    RuntimeSettingsStore,
+    get_runtime_settings_store,
+    mask_api_key,
+)
+from app.core.tracing import RequestTrace, TraceStore, TraceSummaryResponse, get_trace_store, record_error_code
 from app.core.workspaces import WorkspaceManager, get_workspace_manager
 from app.evals import EvalReport, EvaluationRunner
 from app.mcp.inspector import inspect_workspace
 from app.mcp.tools import ListFilesResult, ReadFileResult, ToolSecurityError, WorkspaceToolbox
 from app.retrieval import RAGService, get_rag_service
-from app.services import LLMClient, get_llm_client
+from app.services import LLMClient, LLMError, get_llm_client
 
 router = APIRouter()
 
@@ -168,6 +180,61 @@ async def investigate(
         conversation_id=payload.conversation_id,
         max_steps=payload.max_steps,
         allowed_tools=payload.allowed_tools,
+    )
+
+
+@router.post(
+    "/api/v1/investigate/stream",
+    tags=["agent"],
+)
+async def investigate_stream(
+    payload: InvestigateRequest,
+    agent: InvestigationAgent = Depends(get_investigation_agent),
+) -> StreamingResponse:
+    """Stream live step_start, tool_result, and final SSE events for an investigation."""
+
+    async def event_stream() -> AsyncIterator[str]:
+        queue: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
+
+        async def _emit(event: dict[str, Any]) -> None:
+            await queue.put(event)
+
+        async def _run() -> None:
+            try:
+                result = await agent.investigate(
+                    question=payload.question,
+                    conversation_id=payload.conversation_id,
+                    max_steps=payload.max_steps,
+                    allowed_tools=payload.allowed_tools,
+                    on_event=_emit,
+                )
+                await queue.put({"type": "final", "response": result.model_dump()})
+            except LLMError as exc:
+                record_error_code(exc.error_code)
+                await queue.put({"type": "error", "error": exc.error_code, "detail": exc.detail})
+            except Exception as exc:
+                record_error_code(type(exc).__name__)
+                await queue.put(
+                    {"type": "error", "error": type(exc).__name__, "detail": str(exc)}
+                )
+            finally:
+                await queue.put(None)
+
+        task = asyncio.create_task(_run())
+        try:
+            while True:
+                event = await queue.get()
+                if event is None:
+                    break
+                yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
+        finally:
+            if not task.done():
+                task.cancel()
+
+    return StreamingResponse(
+        event_stream(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
 
 
@@ -366,3 +433,50 @@ async def workspace_file(
         raise HTTPException(status_code=403, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+def _runtime_settings_response(settings: Settings) -> RuntimeSettingsResponse:
+    return RuntimeSettingsResponse(
+        llm_provider=settings.llm_provider,
+        llm_model=settings.llm_model,
+        llm_base_url=settings.llm_base_url,
+        has_api_key=settings.has_api_key,
+        api_key_masked=mask_api_key(settings.llm_api_key),
+        agent_max_steps=settings.agent_max_steps,
+    )
+
+
+@router.get(
+    "/api/v1/settings",
+    response_model=RuntimeSettingsResponse,
+    tags=["system"],
+)
+async def read_runtime_settings(
+    settings: Settings = Depends(get_settings),
+) -> RuntimeSettingsResponse:
+    """Return active runtime provider settings with API key strictly masked."""
+    return _runtime_settings_response(settings)
+
+
+@router.put(
+    "/api/v1/settings",
+    response_model=RuntimeSettingsResponse,
+    tags=["system"],
+)
+async def update_runtime_settings(
+    payload: RuntimeSettingsUpdateRequest,
+    settings: Settings = Depends(get_settings),
+    store: RuntimeSettingsStore = Depends(get_runtime_settings_store),
+) -> RuntimeSettingsResponse:
+    """Update in-memory LLM provider/model/key overrides without restarting the server."""
+    store.update(
+        llm_provider=payload.llm_provider,
+        llm_model=payload.llm_model,
+        llm_base_url=payload.llm_base_url,
+        llm_base_url_provided="llm_base_url" in payload.model_fields_set,
+        llm_api_key=payload.llm_api_key,
+        clear_api_key=payload.clear_api_key,
+        agent_max_steps=payload.agent_max_steps,
+    )
+    updated = store.apply_to(settings)
+    return _runtime_settings_response(updated)

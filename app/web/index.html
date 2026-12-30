@@ -25,6 +25,7 @@
             <option value="">Loading...</option>
           </select>
         </div>
+        <button type="button" id="open-settings-btn" class="btn btn-secondary btn-sm">Settings</button>
         <a href="/docs" class="btn btn-ghost">Swagger UI (/docs)</a>
       </nav>
     </div>
@@ -133,7 +134,10 @@
         <article class="card bento-sys">
           <div class="card-head">
             <h3>Active Model &amp; Provider</h3>
-            <span id="sys-key-pill" class="pill mono">...</span>
+            <div class="pill-row">
+              <span id="sys-key-pill" class="pill mono">...</span>
+              <button type="button" id="ov-open-settings" class="btn btn-ghost btn-sm">Configure</button>
+            </div>
           </div>
           <dl id="sys-model-dl" class="kv-list"></dl>
         </article>
@@ -202,6 +206,7 @@
               <label class="check-item"><input type="checkbox" name="allowed_tools" value="list_files" checked> <span class="mono">list_files</span></label>
               <label class="check-item"><input type="checkbox" name="allowed_tools" value="read_file" checked> <span class="mono">read_file</span></label>
               <label class="check-item"><input type="checkbox" name="allowed_tools" value="search_code" checked> <span class="mono">search_code</span></label>
+              <label class="check-item"><input type="checkbox" name="allowed_tools" value="git_status_and_diff" checked> <span class="mono">git_status_and_diff</span></label>
               <label class="check-item"><input type="checkbox" name="allowed_tools" value="search_docs" checked> <span class="mono">search_docs</span></label>
             </div>
           </fieldset>
@@ -392,5 +397,56 @@
       </div>
     </section>
   </main>
+
+  <dialog id="settings-dialog" class="modal-dialog" closedby="any" aria-labelledby="settings-dialog-title">
+    <form id="settings-form" class="modal-form">
+      <div class="card-head">
+        <h2 id="settings-dialog-title">Runtime Provider Settings</h2>
+        <button type="button" id="settings-close-btn" class="btn btn-ghost btn-sm" aria-label="Close settings">Close</button>
+      </div>
+      <p class="muted">Changes apply immediately in memory for this session without restarting uvicorn. API keys are never echoed back.</p>
+
+      <div class="row-2">
+        <div class="field">
+          <label for="set-provider">Provider</label>
+          <select id="set-provider">
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI</option>
+            <option value="openai-compatible">OpenAI-compatible / Ollama</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="set-max-steps">Default Max Steps (1-10)</label>
+          <input id="set-max-steps" type="number" min="1" max="10" value="5">
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="set-model">Model</label>
+        <input id="set-model" type="text" class="mono" placeholder="gemini-2.5-flash" required>
+      </div>
+
+      <div class="field">
+        <label for="set-base-url">Base URL (optional — e.g. http://localhost:11434/v1 for Ollama)</label>
+        <input id="set-base-url" type="text" class="mono" placeholder="Leave blank for provider default">
+      </div>
+
+      <div class="field">
+        <label for="set-api-key">API Key (leave blank to keep current key)</label>
+        <span id="set-key-hint" class="muted mono"></span>
+        <input id="set-api-key" type="password" class="mono" autocomplete="off" placeholder="Enter new API key">
+      </div>
+
+      <label class="check-item">
+        <input id="set-clear-key" type="checkbox">
+        <span>Clear active API key</span>
+      </label>
+
+      <div class="form-actions">
+        <button type="submit" id="settings-save-btn" class="btn btn-primary">Save Settings</button>
+        <span id="settings-status" class="muted mono"></span>
+      </div>
+    </form>
+  </dialog>
 </body>
 </html>

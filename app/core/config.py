@@ -117,6 +117,13 @@ class Settings(BaseSettings):
 
 
 @lru_cache
-def get_settings() -> Settings:
-    """Return a cached Settings instance for the process."""
+def _load_base_settings() -> Settings:
+    """Load and cache base Settings from environment variables and .env."""
     return Settings()
+
+
+def get_settings() -> Settings:
+    """Return effective Settings with any active in-memory runtime overrides applied."""
+    from app.core.runtime_settings import get_runtime_settings_store
+
+    return get_runtime_settings_store().apply_to(_load_base_settings())

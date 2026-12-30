@@ -38,6 +38,10 @@ class _ProjectOverviewArgs(BaseModel):
     pass
 
 
+class _GitDiffArgs(BaseModel):
+    max_chars: int = Field(default=8000, ge=200, le=32000)
+
+
 class _SearchDocsArgs(BaseModel):
     query: str = Field(..., min_length=1)
     top_k: int = Field(default=4, ge=1, le=20)
@@ -134,6 +138,20 @@ def _build_definitions(include_search_docs: bool) -> list[ToolDefinition]:
             parameters={
                 "type": "object",
                 "properties": {},
+                "required": [],
+            },
+        ),
+        ToolDefinition(
+            name="git_status_and_diff",
+            description="Inspect uncommitted git status (--short), diff --stat, and a truncated git diff patch (read-only).",
+            parameters={
+                "type": "object",
+                "properties": {
+                    "max_chars": {
+                        "type": "integer",
+                        "description": "Maximum characters of diff patch to return (default 8000).",
+                    },
+                },
                 "required": [],
             },
         ),
@@ -304,6 +322,14 @@ class ToolRegistry:
         if name == "project_overview":
             _ProjectOverviewArgs.model_validate(raw_args)
             result = await asyncio.to_thread(self.toolbox.project_overview)
+            return result.model_dump()
+
+        if name == "git_status_and_diff":
+            args = _GitDiffArgs.model_validate(raw_args)
+            result = await asyncio.to_thread(
+                self.toolbox.git_status_and_diff,
+                max_chars=args.max_chars,
+            )
             return result.model_dump()
 
         if name == "search_docs":
