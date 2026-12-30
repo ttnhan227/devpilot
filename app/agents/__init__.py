@@ -1,6 +1,7 @@
 """Day 4–5 agent package: ToolRegistry, permissions, memory, InvestigationAgent, and DI helpers."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from fastapi import Depends
 
@@ -15,10 +16,16 @@ from app.retrieval import RAGService, get_rag_service
 from app.services import LLMClient, get_llm_client
 
 
+_DEFAULT_CONVERSATIONS_PATH = Path.home() / ".devpilot" / "conversations.json"
+
+
 @lru_cache
 def _cached_conversation_store(max_messages: int) -> ConversationStore:
-    """Keep ConversationStore alive across requests within one server process."""
-    return ConversationStore(max_messages=max_messages)
+    """Keep ConversationStore alive across requests and persist recent sessions locally."""
+    return ConversationStore(
+        max_messages=max_messages,
+        persist_path=_DEFAULT_CONVERSATIONS_PATH,
+    )
 
 
 def get_conversation_store(

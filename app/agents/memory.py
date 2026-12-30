@@ -1,12 +1,16 @@
 """Lightweight in-memory conversation store for multi-turn investigations."""
 
 from datetime import datetime, timezone
+import json
+from pathlib import Path
 from typing import Literal
 import uuid
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from app.services.llm_client import AgentMessage
+
+_MAX_PERSISTED_SESSIONS = 30
 
 
 def _utc_now_iso() -> str:
@@ -32,13 +36,52 @@ class ConversationSession(BaseModel):
 
 
 class ConversationStore:
-    """In-memory session store remembering prior investigation turns."""
+    """Session store remembering prior investigation turns, with optional JSON persistence."""
 
-    def __init__(self, max_messages: int = 20) -> None:
+    def __init__(
+        self,
+        max_messages: int = 20,
+        persist_path: Path | None = None,
+    ) -> None:
         if max_messages < 2:
             raise ValueError("max_messages must be >= 2")
         self.max_messages = max_messages
+        self._persist_path = persist_path
         self._sessions: dict[str, ConversationSession] = {}
+        self._load()
+
+    def _load(self) -> None:
+        if self._persist_path is None or not self._persist_path.is_file():
+            return
+        try:
+            raw = json.loads(self._persist_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return
+        if not isinstance(raw, list):
+            return
+        for item in raw:
+            try:
+                session = ConversationSession.model_validate(item)
+            except ValidationError:
+                continue
+            self._sessions[session.conversation_id] = session
+
+    def _save(self) -> None:
+        if self._persist_path is None:
+            return
+        try:
+            self._persist_path.parent.mkdir(parents=True, exist_ok=True)
+            ordered = sorted(
+                self._sessions.values(),
+                key=lambda s: s.updated_at,
+                reverse=True,
+            )[:_MAX_PERSISTED_SESSIONS]
+            self._persist_path.write_text(
+                json.dumps([s.model_dump() for s in ordered], indent=2),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
 
     def get(self, conversation_id: str) -> ConversationSession | None:
         """Return a stored session by ID, or None if it does not exist."""
@@ -86,4 +129,5 @@ class ConversationStore:
         if len(session.messages) > self.max_messages:
             session.messages = session.messages[-self.max_messages :]
         session.updated_at = now
+        self._save()
         return session

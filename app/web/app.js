@@ -25,6 +25,30 @@
     return node;
   }
 
+  const STORAGE_KEY = "devpilot_workbench_state_v1";
+
+  function loadSavedUiState() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === "object" ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  let uiState = loadSavedUiState();
+
+  function saveUiState(patch) {
+    uiState = { ...uiState, ...patch };
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(uiState));
+    } catch {
+      // Ignore quota or storage errors in restricted browser modes
+    }
+  }
+
   // Error banner controls
   const errorBanner = document.getElementById("error-banner");
   const errorCodeEl = document.getElementById("error-code");
@@ -164,6 +188,7 @@
     if (focus) {
       selectedTab.focus();
     }
+    saveUiState({ activeTabId: selectedTab.id });
     if (targetPanelId === "panel-traces") {
       loadTraces();
     }
@@ -241,6 +266,13 @@
       renderWorkspaceOptions(data);
       invConvInput.value = "";
       invStatus.textContent = `Switched project to ${displayName || workspacePathOrName}`;
+      saveUiState({ invConversationId: "", lastInvestigate: null });
+      invResult.replaceChildren(
+        el("p", {
+          class: "empty-state",
+          text: "Switched project. Submit a question to investigate this codebase.",
+        })
+      );
       await Promise.all([loadHealth(), loadOverview()]);
     } catch {
       await loadWorkspaces();
@@ -696,6 +728,27 @@
   document.getElementById("inv-new-conv").addEventListener("click", () => {
     invConvInput.value = "";
     invStatus.textContent = "Started new conversation";
+    saveUiState({ invConversationId: "", lastInvestigate: null });
+  });
+
+  document.getElementById("inv-question").addEventListener("input", (event) => {
+    saveUiState({ invQuestion: event.target.value });
+  });
+
+  document.getElementById("inv-max-steps").addEventListener("change", (event) => {
+    saveUiState({ invMaxSteps: event.target.value });
+  });
+
+  document.getElementById("ask-question").addEventListener("input", (event) => {
+    saveUiState({ askQuestion: event.target.value });
+  });
+
+  document.getElementById("ask-context").addEventListener("input", (event) => {
+    saveUiState({ askContext: event.target.value });
+  });
+
+  document.getElementById("ask-use-rag").addEventListener("change", (event) => {
+    saveUiState({ askUseRag: event.target.checked });
   });
 
   function renderLiveToolCard(event) {
@@ -803,6 +856,10 @@
           } else if (evt.type === "final") {
             invConvInput.value = evt.response.conversation_id;
             invStatus.textContent = `Done (${evt.response.steps_used} steps)`;
+            saveUiState({
+              invConversationId: evt.response.conversation_id,
+              lastInvestigate: { data: evt.response, traceId },
+            });
             renderInvestigateResult(evt.response, traceId);
           } else if (evt.type === "error") {
             let detail = evt.detail || "Investigation failed.";
@@ -1059,6 +1116,7 @@
         body: JSON.stringify(payload),
       });
       askStatus.textContent = "Done";
+      saveUiState({ lastAsk: { data, traceId } });
       renderAskResult(data, traceId);
     } catch {
       askStatus.textContent = "Failed";
@@ -1460,6 +1518,42 @@
       settingsSaveBtn.disabled = false;
     }
   });
+
+  // Restore saved browser session state (tab, drafts, last results)
+  function restoreSessionState() {
+    if (typeof uiState.invQuestion === "string") {
+      document.getElementById("inv-question").value = uiState.invQuestion;
+    }
+    if (typeof uiState.invConversationId === "string") {
+      invConvInput.value = uiState.invConversationId;
+    }
+    if (typeof uiState.invMaxSteps === "string") {
+      document.getElementById("inv-max-steps").value = uiState.invMaxSteps;
+    }
+    if (uiState.lastInvestigate && uiState.lastInvestigate.data) {
+      renderInvestigateResult(uiState.lastInvestigate.data, uiState.lastInvestigate.traceId || "");
+    }
+    if (typeof uiState.askQuestion === "string") {
+      document.getElementById("ask-question").value = uiState.askQuestion;
+    }
+    if (typeof uiState.askContext === "string") {
+      document.getElementById("ask-context").value = uiState.askContext;
+    }
+    if (typeof uiState.askUseRag === "boolean") {
+      document.getElementById("ask-use-rag").checked = uiState.askUseRag;
+    }
+    if (uiState.lastAsk && uiState.lastAsk.data) {
+      renderAskResult(uiState.lastAsk.data, uiState.lastAsk.traceId || "");
+    }
+    if (typeof uiState.activeTabId === "string") {
+      const savedTab = document.getElementById(uiState.activeTabId);
+      if (savedTab && savedTab.getAttribute("role") === "tab") {
+        activateTab(savedTab, { focus: false });
+      }
+    }
+  }
+
+  restoreSessionState();
 
   // Initial load: populate header, workspaces, and Overview Bento dashboard immediately
   Promise.all([loadHealth(), loadWorkspaces(), loadOverview()]);

@@ -123,23 +123,49 @@ class WorkspaceManager:
             raw = json.loads(self._registry_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return
-        if not isinstance(raw, list):
-            return
-        for item in raw:
-            if not isinstance(item, str) or not item.strip():
+
+        custom_entries: list[str] = []
+        saved_active: str | None = None
+        if isinstance(raw, list):
+            custom_entries = [item for item in raw if isinstance(item, str)]
+        elif isinstance(raw, dict):
+            raw_custom = raw.get("custom", [])
+            if isinstance(raw_custom, list):
+                custom_entries = [item for item in raw_custom if isinstance(item, str)]
+            if isinstance(raw.get("active"), str) and raw["active"].strip():
+                saved_active = raw["active"].strip()
+
+        for item in custom_entries:
+            if not item.strip():
                 continue
             path = Path(item).resolve(strict=False)
             if path.is_dir() and not _is_blocked_system_dir(path):
                 self._custom_workspaces.add(path)
+
+        if saved_active:
+            active_path = Path(saved_active).resolve(strict=False)
+            if active_path.is_dir() and not _is_blocked_system_dir(active_path):
+                in_base_subdir = (
+                    active_path.is_relative_to(self.base_dir) and active_path != self.base_dir
+                )
+                if (
+                    in_base_subdir
+                    or active_path == self.initial_workspace
+                    or active_path in self._custom_workspaces
+                ):
+                    self._active_workspace = active_path
 
     def _save_registry(self) -> None:
         if self._registry_path is None:
             return
         try:
             self._registry_path.parent.mkdir(parents=True, exist_ok=True)
-            serialized = sorted(str(p) for p in self._custom_workspaces)
+            payload = {
+                "active": str(self._active_workspace),
+                "custom": sorted(str(p) for p in self._custom_workspaces),
+            }
             self._registry_path.write_text(
-                json.dumps(serialized, indent=2),
+                json.dumps(payload, indent=2),
                 encoding="utf-8",
             )
         except OSError:
@@ -207,6 +233,7 @@ class WorkspaceManager:
             raise WorkspaceNotFoundError(f"Workspace directory does not exist: {path_or_name}")
 
         self._active_workspace = candidate
+        self._save_registry()
         return candidate
 
     def open_workspace(self, folder_path: str) -> Path:
@@ -234,9 +261,9 @@ class WorkspaceManager:
         in_base_subdir = candidate.is_relative_to(self.base_dir) and candidate != self.base_dir
         if not in_base_subdir and candidate != self.initial_workspace:
             self._custom_workspaces.add(candidate)
-            self._save_registry()
 
         self._active_workspace = candidate
+        self._save_registry()
         return candidate
 
 
