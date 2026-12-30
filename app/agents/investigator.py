@@ -1,0 +1,252 @@
+"""Bounded multi-step tool-calling investigation agent with permissions and tracing."""
+
+import re
+import time
+from typing import Literal
+
+from pydantic import ValidationError
+
+from app.agents.memory import ConversationStore
+from app.agents.tool_registry import ToolRegistry
+from app.api.schemas import (
+    InvestigateResponse,
+    StructuredAnswerPayload,
+    ToolStepRecord,
+)
+from app.core.config import Settings
+from app.core.tracing import (
+    current_llm_span_count,
+    record_model_metadata,
+    record_span,
+    record_steps_used,
+)
+from app.services.llm_client import AgentMessage, LLMClient
+
+HARD_MAX_STEPS = 10
+
+AGENT_SYSTEM_PROMPT = (
+    "You are DevPilot, a careful software engineering investigation agent. "
+    "You have read-only tools to inspect the workspace. "
+    "Use tools to gather concrete evidence before answering; reference exact file paths and line numbers. "
+    "If a tool returns an error (for example, access to a sensitive file is blocked or a tool is denied), "
+    "do NOT retry the blocked action—recover and continue investigating using allowed tools. "
+    "When ready to give your final answer, respond ONLY with a valid JSON object matching:\n"
+    "{\n"
+    '  "answer": "clear grounded answer",\n'
+    '  "confidence": "high" | "medium" | "low",\n'
+    '  "key_points": ["concise user-facing bullet points"],\n'
+    '  "suggested_next_actions": ["concrete next steps"]\n'
+    "}"
+)
+
+_FENCE_PATTERN = re.compile(r"^```(?:json)?\s*(.*?)\s*```$", re.DOTALL | re.IGNORECASE)
+
+
+def _parse_final_answer(raw_text: str) -> StructuredAnswerPayload:
+    """Validate final JSON text against StructuredAnswerPayload, with plain-text fallback."""
+    cleaned = raw_text.strip()
+    fence_match = _FENCE_PATTERN.match(cleaned)
+    candidate = fence_match.group(1).strip() if fence_match else cleaned
+
+    try:
+        return StructuredAnswerPayload.model_validate_json(candidate)
+    except ValidationError:
+        summary = cleaned.splitlines()[0].strip() if cleaned else "Completed investigation."
+        return StructuredAnswerPayload(
+            answer=cleaned or "Completed investigation without additional details.",
+            confidence="medium",
+            key_points=[summary[:200]],
+            suggested_next_actions=[],
+        )
+
+
+def _build_partial_response(
+    *,
+    conversation_id: str,
+    tool_trace: list[ToolStepRecord],
+    steps_used: int,
+    stopped_reason: Literal["max_steps_reached", "tool_budget_reached"],
+    limit_description: str,
+    provider: str,
+    model: str,
+) -> InvestigateResponse:
+    """Build a graceful partial summary when step or tool-call budgets are exhausted."""
+    succeeded = [item.tool_name for item in tool_trace if item.ok]
+    failed = [item.tool_name for item in tool_trace if not item.ok]
+    key_points = [f"Stopped because {limit_description}."]
+    if succeeded:
+        key_points.append(f"Completed tool calls: {', '.join(succeeded)}.")
+    if failed:
+        key_points.append(f"Blocked or failed tool calls: {', '.join(failed)}.")
+
+    return InvestigateResponse(
+        conversation_id=conversation_id,
+        answer=(
+            f"Stopped after {steps_used} step(s) because {limit_description}. "
+            "Review tool_trace for gathered evidence or ask a narrower follow-up question."
+        ),
+        confidence="low",
+        key_points=key_points,
+        suggested_next_actions=[
+            "Narrow the question to a specific directory, file, or error message.",
+            "Adjust max_steps or tool budget if a broader inspection is required.",
+        ],
+        tool_trace=tool_trace,
+        steps_used=steps_used,
+        stopped_reason=stopped_reason,
+        provider=provider,
+        model=model,
+    )
+
+
+class InvestigationAgent:
+    """Executes a bounded ReAct / tool-calling loop with permissions, memory, and tracing."""
+
+    def __init__(
+        self,
+        llm_client: LLMClient,
+        tool_registry: ToolRegistry,
+        conversation_store: ConversationStore,
+        settings: Settings,
+    ) -> None:
+        self.llm_client = llm_client
+        self.tool_registry = tool_registry
+        self.conversation_store = conversation_store
+        self.settings = settings
+
+    async def investigate(
+        self,
+        question: str,
+        *,
+        conversation_id: str | None = None,
+        max_steps: int | None = None,
+        allowed_tools: list[str] | None = None,
+    ) -> InvestigateResponse:
+        """Run up to max_steps tool-calling turns with narrowed permissions and call budget."""
+        requested = max_steps if max_steps is not None else self.settings.agent_max_steps
+        budget = max(1, min(requested, HARD_MAX_STEPS))
+        effective_policy = self.tool_registry.permission_policy.narrow(allowed_tools)
+
+        cid, messages = self.conversation_store.get_or_create_history(conversation_id)
+        messages.append(AgentMessage(role="user", content=question))
+
+        tools = self.tool_registry.definitions(policy=effective_policy)
+        tool_trace: list[ToolStepRecord] = []
+        executed_tool_calls = 0
+        last_provider = self.settings.llm_provider
+        last_model = self.settings.llm_model
+
+        for step in range(1, budget + 1):
+            llm_spans_before = current_llm_span_count()
+            turn_started = time.perf_counter()
+            turn = await self.llm_client.run_tool_turn(
+                messages=messages,
+                tools=tools,
+                system_prompt=AGENT_SYSTEM_PROMPT,
+            )
+            turn_duration_ms = (time.perf_counter() - turn_started) * 1000.0
+            last_provider = turn.provider
+            last_model = turn.model
+            record_model_metadata(last_provider, last_model)
+            if current_llm_span_count() == llm_spans_before:
+                record_span(
+                    name=f"llm:turn_{step}",
+                    kind="llm",
+                    duration_ms=turn_duration_ms,
+                    ok=True,
+                    detail=f"tool_calls={len(turn.tool_calls)}",
+                )
+
+            if turn.tool_calls:
+                messages.append(
+                    AgentMessage(
+                        role="assistant",
+                        content=turn.final_text,
+                        tool_calls=turn.tool_calls,
+                    )
+                )
+                for call in turn.tool_calls:
+                    budget_hit = executed_tool_calls >= effective_policy.max_tool_calls_per_run
+                    outcome = await self.tool_registry.execute(
+                        call.name,
+                        call.arguments,
+                        policy=effective_policy,
+                        calls_so_far=executed_tool_calls,
+                    )
+                    tool_trace.append(
+                        ToolStepRecord(
+                            step=step,
+                            tool_name=call.name,
+                            arguments=dict(call.arguments),
+                            ok=outcome.ok,
+                            result_preview=outcome.result_preview,
+                            duration_ms=outcome.duration_ms,
+                        )
+                    )
+                    messages.append(
+                        AgentMessage(
+                            role="tool",
+                            content=outcome.output_json,
+                            tool_call_id=call.id,
+                            tool_name=call.name,
+                        )
+                    )
+
+                    if budget_hit:
+                        record_steps_used(step)
+                        partial = _build_partial_response(
+                            conversation_id=cid,
+                            tool_trace=tool_trace,
+                            steps_used=step,
+                            stopped_reason="tool_budget_reached",
+                            limit_description=(
+                                f"the tool call budget ({effective_policy.max_tool_calls_per_run}) "
+                                "was reached"
+                            ),
+                            provider=last_provider,
+                            model=last_model,
+                        )
+                        self.conversation_store.append_exchange(
+                            conversation_id=cid,
+                            user_question=question,
+                            assistant_answer=partial.answer,
+                        )
+                        return partial
+
+                    if outcome.ok or "ToolPermissionError" not in outcome.output_json:
+                        executed_tool_calls += 1
+                continue
+
+            structured = _parse_final_answer(turn.final_text or "")
+            record_steps_used(step)
+            self.conversation_store.append_exchange(
+                conversation_id=cid,
+                user_question=question,
+                assistant_answer=structured.answer,
+            )
+            return InvestigateResponse(
+                **structured.model_dump(),
+                conversation_id=cid,
+                tool_trace=tool_trace,
+                steps_used=step,
+                stopped_reason="completed",
+                provider=turn.provider,
+                model=turn.model,
+            )
+
+        record_steps_used(budget)
+        partial = _build_partial_response(
+            conversation_id=cid,
+            tool_trace=tool_trace,
+            steps_used=budget,
+            stopped_reason="max_steps_reached",
+            limit_description=f"the configured limit of {budget} investigation steps was reached",
+            provider=last_provider,
+            model=last_model,
+        )
+        self.conversation_store.append_exchange(
+            conversation_id=cid,
+            user_question=question,
+            assistant_answer=partial.answer,
+        )
+        return partial
