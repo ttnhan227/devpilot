@@ -864,7 +864,7 @@
     return btn;
   }
 
-  // XSS-safe DOM-only Markdown renderer (zero innerHTML sinks)
+  // XSS-safe DOM-only Markdown renderer (textContent + createElement only)
   function appendInlineMarkdown(parent, text) {
     const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
     let lastIndex = 0;
