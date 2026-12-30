@@ -1380,6 +1380,7 @@
   const setApiKey = document.getElementById("set-api-key");
   const setKeyHint = document.getElementById("set-key-hint");
   const setClearKey = document.getElementById("set-clear-key");
+  const setPersistEnv = document.getElementById("set-persist-env");
   const setMaxSteps = document.getElementById("set-max-steps");
   const settingsStatus = document.getElementById("settings-status");
   const settingsSaveBtn = document.getElementById("settings-save-btn");
@@ -1441,6 +1442,7 @@
         llm_base_url: setBaseUrl.value.trim() || null,
         agent_max_steps: Number(setMaxSteps.value) || 5,
         clear_api_key: setClearKey.checked,
+        persist_to_env: setPersistEnv.checked,
       };
       if (setApiKey.value.trim()) {
         payload.llm_api_key = setApiKey.value.trim();

@@ -44,6 +44,7 @@ from app.core.runtime_settings import (
     RuntimeSettingsStore,
     get_runtime_settings_store,
     mask_api_key,
+    persist_settings_to_env,
 )
 from app.core.tracing import (
     RequestTrace,
@@ -584,4 +585,6 @@ async def update_runtime_settings(
         allow_private_urls=settings.allow_private_llm_urls,
     )
     updated = store.apply_to(settings)
+    if payload.persist_to_env:
+        persist_settings_to_env(updated)
     return _runtime_settings_response(updated)

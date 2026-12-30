@@ -1,6 +1,7 @@
 """In-memory runtime settings overrides (never exposes raw API keys)."""
 
 import ipaddress
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
@@ -147,3 +148,43 @@ _runtime_settings_store = RuntimeSettingsStore()
 def get_runtime_settings_store() -> RuntimeSettingsStore:
     """Return the process-scoped RuntimeSettingsStore."""
     return _runtime_settings_store
+
+
+def persist_settings_to_env(settings: "Settings", env_path: Path | None = None) -> None:
+    """Upsert active provider/model/key settings into the gitignored local .env file."""
+    target = env_path or (Path(__file__).resolve().parents[2] / ".env")
+    updates: dict[str, str | None] = {
+        "LLM_PROVIDER": settings.llm_provider,
+        "LLM_MODEL": settings.llm_model,
+        "LLM_BASE_URL": settings.llm_base_url,
+        "LLM_API_KEY": settings.llm_api_key,
+        "AGENT_MAX_STEPS": str(settings.agent_max_steps),
+    }
+
+    existing_lines = (
+        target.read_text(encoding="utf-8").splitlines() if target.is_file() else []
+    )
+    remaining = dict(updates)
+    new_lines: list[str] = []
+
+    for line in existing_lines:
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#") or "=" not in stripped:
+            new_lines.append(line)
+            continue
+        key = stripped.split("=", 1)[0].strip()
+        if key in remaining:
+            val = remaining.pop(key)
+            if val is not None and str(val).strip():
+                safe_val = str(val).replace("\r", "").replace("\n", "")
+                new_lines.append(f"{key}={safe_val}")
+            # If None/blank, omit the key so cleared keys don't linger in .env
+        else:
+            new_lines.append(line)
+
+    for key, val in remaining.items():
+        if val is not None and str(val).strip():
+            safe_val = str(val).replace("\r", "").replace("\n", "")
+            new_lines.append(f"{key}={safe_val}")
+
+    target.write_text("\n".join(new_lines) + "\n", encoding="utf-8")

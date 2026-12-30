@@ -383,3 +383,4 @@ class RuntimeSettingsUpdateRequest(BaseModel):
     llm_api_key: str | None = None
     clear_api_key: bool = False
     agent_max_steps: int | None = Field(default=None, ge=1, le=10)
+    persist_to_env: bool = False
