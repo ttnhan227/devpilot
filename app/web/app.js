@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-  // XSS-safe DOM helper: never assigns HTML strings to any DOM sink.
+  // XSS-safe DOM helper: builds elements with createElement and textContent only.
   function el(tag, attrs = {}, ...children) {
     const node = document.createElement(tag);
     for (const [key, value] of Object.entries(attrs)) {
@@ -25,7 +25,8 @@
     return node;
   }
 
-  const STORAGE_KEY = "devpilot_workbench_state_v1";
+  // Local browser state persistence (active view, drafts, last answers)
+  const STORAGE_KEY = "devpilot_workbench_state_v2";
 
   function loadSavedUiState() {
     try {
@@ -45,11 +46,11 @@
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(uiState));
     } catch {
-      // Ignore quota or storage errors in restricted browser modes
+      // Ignore storage quota errors in restricted browser modes
     }
   }
 
-  // Error banner controls
+  // Alert banner controls
   const errorBanner = document.getElementById("error-banner");
   const errorCodeEl = document.getElementById("error-code");
   const errorDetailEl = document.getElementById("error-detail");
@@ -113,7 +114,7 @@
           .join("; ");
       }
       if (response.status === 503) {
-        detail += " (Overview, Code Explorer, Offline Evaluations, and Traces still work without an API key.)";
+        detail += " (Click Open Settings to configure a Gemini, OpenAI, or Ollama key.)";
       }
       showError(code, detail);
       const err = new Error(detail);
@@ -139,7 +140,7 @@
     return el("button", {
       type: "button",
       class: "pill pill-link mono",
-      text: `X-Trace-Id: ${traceId.slice(0, 12)}...`,
+      text: `Trace ${traceId.slice(0, 10)}`,
       onClick: () => {
         activateTab(document.getElementById("tab-traces"), { focus: false });
         loadTraces(traceId);
@@ -149,20 +150,20 @@
 
   function renderStringList(title, items) {
     if (!items || items.length === 0) return null;
-    const ul = el(
-      "ul",
-      { class: "clean-list" },
-      ...items.map((item) => el("li", { text: item }))
-    );
-    return el("div", { class: "stack-sm" }, el("h3", { text: title }), ul);
-  }
-
-  function renderKpiCard(label, value, extraClass = "") {
     return el(
       "div",
-      { class: "kpi-card" },
-      el("span", { class: "kpi-label", text: label }),
-      el("span", { class: `kpi-value ${extraClass}`.trim(), text: String(value) })
+      { class: "stack-sm" },
+      el("h3", { text: title }),
+      el("ul", { class: "clean-list" }, ...items.map((item) => el("li", { text: item })))
+    );
+  }
+
+  function renderMetricItem(label, value) {
+    return el(
+      "div",
+      { class: "metric-item" },
+      el("span", { class: "metric-val", text: String(value) }),
+      el("span", { class: "metric-lbl", text: label })
     );
   }
 
@@ -171,7 +172,129 @@
     return `${(bytes / 1024).toFixed(1)} KB`;
   }
 
-  // Accessible tabs with keyboard navigation
+  // XSS-safe DOM-only Markdown renderer (createElement + textContent only)
+  function appendInlineMarkdown(parent, text) {
+    const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
+    let lastIndex = 0;
+    let match;
+    while ((match = tokenRe.exec(text)) !== null) {
+      if (match.index > lastIndex) {
+        parent.append(document.createTextNode(text.slice(lastIndex, match.index)));
+      }
+      const token = match[0];
+      if (token.startsWith("`") && token.endsWith("`")) {
+        parent.append(el("code", { class: "md-code-inline", text: token.slice(1, -1) }));
+      } else if (token.startsWith("**") && token.endsWith("**")) {
+        parent.append(el("strong", { text: token.slice(2, -2) }));
+      }
+      lastIndex = tokenRe.lastIndex;
+    }
+    if (lastIndex < text.length) {
+      parent.append(document.createTextNode(text.slice(lastIndex)));
+    }
+  }
+
+  function renderMarkdownBox(rawText) {
+    const box = el("div", { class: "answer-box md-body" });
+    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
+    let i = 0;
+
+    while (i < lines.length) {
+      const trimmed = lines[i].trim();
+      if (!trimmed) {
+        i += 1;
+        continue;
+      }
+
+      if (trimmed.startsWith("```")) {
+        const codeLines = [];
+        i += 1;
+        while (i < lines.length && !lines[i].trim().startsWith("```")) {
+          codeLines.push(lines[i]);
+          i += 1;
+        }
+        if (i < lines.length) i += 1;
+        box.append(el("pre", { class: "code-block", text: codeLines.join("\n") }));
+        continue;
+      }
+
+      if (/^[-*_]{3,}$/.test(trimmed)) {
+        box.append(el("hr", { class: "md-hr" }));
+        i += 1;
+        continue;
+      }
+
+      const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
+      if (headingMatch) {
+        const level = headingMatch[1].length;
+        const h = el(level <= 2 ? "h3" : "h4", {
+          class: level <= 2 ? "md-h3" : "md-h4",
+        });
+        appendInlineMarkdown(h, headingMatch[2]);
+        box.append(h);
+        i += 1;
+        continue;
+      }
+
+      if (/^([-*]|\d+\.)\s+/.test(trimmed)) {
+        const isOrdered = /^\d+\.\s+/.test(trimmed);
+        const listEl = el(isOrdered ? "ol" : "ul", { class: "md-list" });
+        while (i < lines.length) {
+          const itemMatch = /^(?:[-*]|\d+\.)\s+(.+)$/.exec(lines[i].trim());
+          if (!itemMatch) break;
+          const li = el("li");
+          appendInlineMarkdown(li, itemMatch[1]);
+          listEl.append(li);
+          i += 1;
+        }
+        box.append(listEl);
+        continue;
+      }
+
+      const paraLines = [];
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        if (
+          !t ||
+          t.startsWith("```") ||
+          /^#{1,4}\s+/.test(t) ||
+          /^[-*_]{3,}$/.test(t) ||
+          /^([-*]|\d+\.)\s+/.test(t)
+        ) {
+          break;
+        }
+        paraLines.push(t);
+        i += 1;
+      }
+      const p = el("p", { class: "md-p" });
+      appendInlineMarkdown(p, paraLines.join(" "));
+      box.append(p);
+    }
+
+    return box;
+  }
+
+  function makeCopyButton(textToCopy) {
+    const btn = el("button", {
+      type: "button",
+      class: "btn btn-ghost btn-sm",
+      text: "Copy",
+      onClick: async () => {
+        try {
+          await navigator.clipboard.writeText(textToCopy);
+          btn.textContent = "Copied";
+          setTimeout(() => {
+            btn.textContent = "Copy";
+          }, 1500);
+        } catch {
+          btn.textContent = "Copy failed";
+        }
+      },
+    });
+    return btn;
+  }
+
+  // Sidebar Navigation (ARIA vertical tablist)
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'));
   const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'));
 
@@ -199,8 +322,8 @@
     tab.addEventListener("keydown", (event) => {
       const idx = tabs.indexOf(tab);
       let nextIdx = null;
-      if (event.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
-      else if (event.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      if (event.key === "ArrowDown" || event.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+      else if (event.key === "ArrowUp" || event.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
       else if (event.key === "Home") nextIdx = 0;
       else if (event.key === "End") nextIdx = tabs.length - 1;
       if (nextIdx !== null) {
@@ -210,18 +333,21 @@
     });
   }
 
-  // Launch a prompt directly in the Investigate tab
   function launchInvestigation(promptText) {
     const invTab = document.getElementById("tab-investigate");
     const invQuestion = document.getElementById("inv-question");
     activateTab(invTab, { focus: false });
     invQuestion.value = promptText;
+    saveUiState({ invQuestion: promptText });
     invForm.requestSubmit();
   }
 
-  // Header: Health & Workspace Picker
+  // Sidebar: Health & Project Switcher
   const workspaceSelect = document.getElementById("workspace-select");
   const healthPill = document.getElementById("health-pill");
+  const healthDot = document.getElementById("health-dot");
+  const healthModel = document.getElementById("health-model");
+  const healthSub = document.getElementById("health-sub");
   const setupCallout = document.getElementById("setup-callout");
   let latestWorkspacesData = null;
 
@@ -231,11 +357,13 @@
   async function loadHealth() {
     try {
       const { data } = await apiFetch("/health");
-      healthPill.className = "pill pill-ok mono pill-btn";
-      healthPill.textContent = `ONLINE · ${data.provider} / ${data.model}`;
+      healthDot.className = "status-dot online";
+      healthModel.textContent = data.model;
+      healthSub.textContent = `${data.provider} · connected`;
     } catch {
-      healthPill.className = "pill pill-err mono pill-btn";
-      healthPill.textContent = "OFFLINE";
+      healthDot.className = "status-dot offline";
+      healthModel.textContent = "Offline";
+      healthSub.textContent = "Cannot reach API";
     }
   }
 
@@ -256,6 +384,16 @@
     renderWorkspaceDialogList(data);
   }
 
+  function updateConvBadge(cid) {
+    const badge = document.getElementById("inv-conv-badge");
+    if (cid) {
+      badge.textContent = `session ${cid}`;
+      badge.hidden = false;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
   async function switchWorkspace(workspacePathOrName, displayName = null) {
     workspaceSelect.disabled = true;
     try {
@@ -265,13 +403,16 @@
       });
       renderWorkspaceOptions(data);
       invConvInput.value = "";
-      invStatus.textContent = `Switched project to ${displayName || workspacePathOrName}`;
+      updateConvBadge("");
+      invStatus.textContent = `Switched to ${displayName || workspacePathOrName}`;
       saveUiState({ invConversationId: "", lastInvestigate: null });
       invResult.replaceChildren(
-        el("p", {
-          class: "empty-state",
-          text: "Switched project. Submit a question to investigate this codebase.",
-        })
+        el(
+          "div",
+          { class: "empty-hero" },
+          el("h3", { text: `Ready to investigate ${displayName || "this project"}` }),
+          el("p", { class: "muted", text: "Ask a question below to inspect files, search code, or review git diffs." })
+        )
       );
       await Promise.all([loadHealth(), loadOverview()]);
     } catch {
@@ -297,7 +438,7 @@
     await switchWorkspace(selected, label);
   });
 
-  // Open Folder Modal (<dialog>)
+  // Open Folder Modal
   const workspaceDialog = document.getElementById("workspace-dialog");
   const wsBrowseBtn = document.getElementById("ws-browse-btn");
   const wsBrowseStatus = document.getElementById("ws-browse-status");
@@ -388,6 +529,8 @@
       if (data.workspace_list) {
         renderWorkspaceOptions(data.workspace_list);
         invConvInput.value = "";
+        updateConvBadge("");
+        saveUiState({ invConversationId: "", lastInvestigate: null });
         workspaceDialog.close();
         await Promise.all([loadHealth(), loadOverview()]);
       }
@@ -410,6 +553,8 @@
       });
       renderWorkspaceOptions(data);
       invConvInput.value = "";
+      updateConvBadge("");
+      saveUiState({ invConversationId: "", lastInvestigate: null });
       workspaceDialog.close();
       await Promise.all([loadHealth(), loadOverview()]);
     } catch {
@@ -419,7 +564,7 @@
     }
   });
 
-  // Tab 0: Overview Bento Command Dashboard
+  // Overview & Dedicated Code Explorer
   let currentKeyFiles = [];
   let selectedFilePath = null;
 
@@ -430,6 +575,9 @@
   const exReviewBtn = document.getElementById("ex-review-btn");
 
   document.getElementById("ov-refresh").addEventListener("click", () => loadOverview());
+  document.getElementById("ov-open-explorer").addEventListener("click", () => {
+    activateTab(document.getElementById("tab-explorer"), { focus: false });
+  });
   document.getElementById("ov-view-traces").addEventListener("click", () => {
     activateTab(document.getElementById("tab-traces"), { focus: false });
   });
@@ -446,7 +594,7 @@
   exReviewBtn.addEventListener("click", () => {
     if (!selectedFilePath) return;
     launchInvestigation(
-      `Read ${selectedFilePath} and explain its responsibilities, key edge cases, and any improvements to consider.`
+      `Read ${selectedFilePath} and explain its responsibilities, edge cases, and concrete improvements.`
     );
   });
 
@@ -464,7 +612,7 @@
         const { data } = await apiFetch(
           `/api/v1/workspaces/files?pattern=${encodeURIComponent(pattern)}`
         );
-        renderFileList(data.files.slice(0, 40));
+        renderFileList(data.files.slice(0, 80));
       } catch {
         // Error banner already handled
       }
@@ -510,7 +658,7 @@
     exCode.replaceChildren(el("p", { class: "muted", text: `Loading ${path}...` }));
     try {
       const { data } = await apiFetch(
-        `/api/v1/workspaces/file?path=${encodeURIComponent(path)}&start_line=1&end_line=200`
+        `/api/v1/workspaces/file?path=${encodeURIComponent(path)}&start_line=1&end_line=250`
       );
       if (!data.lines.length) {
         exCode.replaceChildren(el("p", { class: "muted", text: "(empty file)" }));
@@ -557,96 +705,90 @@
 
     const branchEl = document.getElementById("ov-branch");
     if (report.git_branch) {
-      branchEl.textContent = `git: ${report.git_branch}`;
+      branchEl.textContent = report.git_branch;
       branchEl.hidden = false;
     } else {
       branchEl.hidden = true;
     }
 
     document.getElementById("ov-stats").replaceChildren(
-      el("div", { class: "stat-box" }, el("span", { class: "stat-val", text: String(report.stats.total_files) }), el("span", { class: "stat-lbl", text: "Total Files" })),
-      el("div", { class: "stat-box" }, el("span", { class: "stat-val", text: String(report.stats.source_files) }), el("span", { class: "stat-lbl", text: "Source" })),
-      el("div", { class: "stat-box" }, el("span", { class: "stat-val", text: String(report.stats.test_files) }), el("span", { class: "stat-lbl", text: "Tests" })),
-      el("div", { class: "stat-box" }, el("span", { class: "stat-val", text: String(report.stats.doc_files) }), el("span", { class: "stat-lbl", text: "Docs" }))
+      renderMetricItem("Total Files", report.stats.total_files),
+      renderMetricItem("Source Files", report.stats.source_files),
+      renderMetricItem("Tests", report.stats.test_files),
+      renderMetricItem("Docs", report.stats.doc_files)
     );
 
-    const techBox = document.getElementById("ov-techs");
-    techBox.replaceChildren(
+    document.getElementById("ov-techs").replaceChildren(
       ...(report.technologies.length
         ? report.technologies.map((t) => el("span", { class: "pill pill-indigo mono", text: t }))
         : [el("span", { class: "muted", text: "None detected" })])
     );
 
-    const intBox = document.getElementById("ov-integrations");
-    intBox.replaceChildren(
+    document.getElementById("ov-integrations").replaceChildren(
       ...(report.integrations.length
         ? report.integrations.map((i) => el("span", { class: "pill pill-ok mono", text: i }))
         : [el("span", { class: "muted", text: "None detected" })])
     );
 
-    // Suggested prompts
     document.getElementById("ov-prompts").replaceChildren(
       ...report.suggested_prompts.map((prompt) =>
-        el(
-          "button",
-          {
-            type: "button",
-            class: "prompt-btn",
-            onClick: () => launchInvestigation(prompt),
-          },
-          el("span", { text: prompt }),
-          el("span", { class: "prompt-arrow", text: "->" })
-        )
+        el("button", {
+          type: "button",
+          class: "prompt-chip",
+          text: prompt,
+          onClick: () => launchInvestigation(prompt),
+        })
       )
     );
 
-    // Actionable findings
+    // Findings
     document.getElementById("ov-findings-count").textContent = String(report.findings.length);
     const findingsEl = document.getElementById("ov-findings");
     if (!report.findings.length) {
-      findingsEl.replaceChildren(
-        el("p", { class: "empty-state", text: "No warnings or hotspots detected in this workspace." })
-      );
+      findingsEl.replaceChildren(el("p", { class: "empty-state", text: "No issues detected." }));
     } else {
       findingsEl.replaceChildren(
         ...report.findings.map((finding) =>
           el(
             "div",
-            { class: "finding-card" },
+            { class: "finding-row" },
             el(
               "div",
-              { class: "finding-top" },
+              { class: "finding-main" },
               el(
                 "div",
-                { class: "finding-title-group" },
+                { class: "finding-title-line" },
                 el("span", {
-                  class: finding.severity === "warning" ? "pill pill-warn mono" : "pill mono",
+                  class: finding.severity === "warning" ? "pill pill-warn" : "pill",
                   text: finding.severity,
                 }),
                 el("strong", { text: finding.title })
               ),
-              el("button", {
-                type: "button",
-                class: "btn btn-secondary btn-sm",
-                text: "Investigate ->",
-                onClick: () => launchInvestigation(finding.suggested_prompt),
-              })
+              el("p", { class: "muted", text: finding.detail }),
+              finding.file_path
+                ? el("button", {
+                    type: "button",
+                    class: "link-btn mono",
+                    text: finding.file_path,
+                    onClick: () => {
+                      activateTab(document.getElementById("tab-explorer"), { focus: false });
+                      loadFilePreview(finding.file_path);
+                    },
+                  })
+                : null
             ),
-            el("p", { class: "muted", text: finding.detail }),
-            finding.file_path
-              ? el("button", {
-                  type: "button",
-                  class: "pill pill-link mono",
-                  text: finding.file_path,
-                  onClick: () => loadFilePreview(finding.file_path),
-                })
-              : null
+            el("button", {
+              type: "button",
+              class: "btn btn-secondary btn-sm",
+              text: "Investigate",
+              onClick: () => launchInvestigation(finding.suggested_prompt),
+            })
           )
         )
       );
     }
 
-    // Code Explorer
+    // Populate Code Explorer files
     currentKeyFiles = report.key_files;
     exFilter.value = "";
     selectedFilePath = null;
@@ -659,40 +801,37 @@
       exCode.replaceChildren(el("p", { class: "empty-state", text: "No readable files found." }));
     }
 
-    // System Card 1: Model & Provider + Setup Callout
+    // Setup callout & sidebar dot
     setupCallout.hidden = Boolean(report.runtime.api_key_configured);
-    const keyPill = document.getElementById("sys-key-pill");
-    keyPill.className = report.runtime.api_key_configured
-      ? "pill pill-ok mono"
-      : "pill pill-warn mono";
-    keyPill.textContent = report.runtime.api_key_configured ? "Configured" : "Add key in Settings";
+    if (!report.runtime.api_key_configured) {
+      healthDot.className = "status-dot warn";
+      healthSub.textContent = "API key needed";
+    }
 
     document.getElementById("sys-model-dl").replaceChildren(
       el("dt", { text: "Provider" }),
       el("dd", { text: report.runtime.provider }),
       el("dt", { text: "Model" }),
       el("dd", { text: report.runtime.model }),
-      el("dt", { text: "Max Steps" }),
-      el("dd", { text: `${report.runtime.max_steps} (hard cap 10)` }),
-      el("dt", { text: "Tool Budget" }),
-      el("dd", { text: `${report.runtime.max_tool_calls_per_run} calls / run` })
+      el("dt", { text: "Key" }),
+      el("dd", { text: report.runtime.api_key_configured ? "Configured" : "Not set" }),
+      el("dt", { text: "Budget" }),
+      el("dd", { text: `${report.runtime.max_steps} steps · ${report.runtime.max_tool_calls_per_run} tools` })
     );
 
-    // System Card 2: Security & Sandbox
     const policyLabel = report.runtime.allowed_tools
       ? `Allowlist: ${report.runtime.allowed_tools.join(", ")}`
-      : "All read-only tools allowed (request can only narrow)";
+      : "Read-only tools (zero shell execution)";
     document.getElementById("sys-security-list").replaceChildren(
-      el("li", { text: "Path-jail active (resolve_safe_path)" }),
-      el("li", { text: ".env, *.key, *.pem & .git/* blocked" }),
-      el("li", { text: "Read-only tools (zero shell execution)" }),
+      el("li", { text: "Path-jail active (blocks traversal & system roots)" }),
+      el("li", { text: "Blocks .env, *.key, *.pem & .git/*" }),
       el("li", { text: policyLabel })
     );
 
-    // System Card 3: Recent Activity
+    // Recent traces
     const recentEl = document.getElementById("sys-recent-traces");
     if (!traceSummary || !traceSummary.traces.length) {
-      recentEl.replaceChildren(el("p", { class: "empty-state", text: "No recent API traces yet." }));
+      recentEl.replaceChildren(el("p", { class: "empty-state", text: "No API traces yet." }));
     } else {
       recentEl.replaceChildren(
         ...traceSummary.traces.slice(0, 4).map((t) =>
@@ -717,38 +856,51 @@
     }
   }
 
-  // Tab 1: Investigate (Live SSE Streaming)
+  // Investigate (Chat-First SSE Streaming)
   const invForm = document.getElementById("investigate-form");
   const invConvInput = document.getElementById("inv-conversation-id");
   const invResult = document.getElementById("inv-result");
   const invSpinner = document.getElementById("inv-spinner");
   const invStatus = document.getElementById("inv-status");
   const invSubmit = document.getElementById("inv-submit");
+  const invToolsSummary = document.getElementById("inv-tools-summary");
+
+  function syncToolsSummary() {
+    const all = invForm.querySelectorAll('input[name="allowed_tools"]').length;
+    const checked = invForm.querySelectorAll('input[name="allowed_tools"]:checked').length;
+    invToolsSummary.textContent = `Tools (${checked}/${all})`;
+  }
+
+  for (const box of invForm.querySelectorAll('input[name="allowed_tools"]')) {
+    box.addEventListener("change", syncToolsSummary);
+  }
 
   document.getElementById("inv-new-conv").addEventListener("click", () => {
     invConvInput.value = "";
-    invStatus.textContent = "Started new conversation";
+    updateConvBadge("");
+    invStatus.textContent = "New session started";
     saveUiState({ invConversationId: "", lastInvestigate: null });
+    invResult.replaceChildren(
+      el(
+        "div",
+        { class: "empty-hero" },
+        el("h3", { text: "What would you like to investigate?" }),
+        el("p", { class: "muted", text: "DevPilot reads real files in your active project, runs read-only git diffs, and cites exact paths." })
+      )
+    );
   });
 
   document.getElementById("inv-question").addEventListener("input", (event) => {
     saveUiState({ invQuestion: event.target.value });
   });
-
   document.getElementById("inv-max-steps").addEventListener("change", (event) => {
     saveUiState({ invMaxSteps: event.target.value });
   });
-
-  document.getElementById("ask-question").addEventListener("input", (event) => {
-    saveUiState({ askQuestion: event.target.value });
-  });
-
-  document.getElementById("ask-context").addEventListener("input", (event) => {
-    saveUiState({ askContext: event.target.value });
-  });
-
-  document.getElementById("ask-use-rag").addEventListener("change", (event) => {
-    saveUiState({ askUseRag: event.target.checked });
+  document.getElementById("inv-question").addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      invForm.requestSubmit();
+    }
   });
 
   function renderLiveToolCard(event) {
@@ -795,9 +947,13 @@
     clearError();
     invSubmit.disabled = true;
     invSpinner.hidden = false;
-    invStatus.textContent = "Connecting stream...";
+    invStatus.textContent = "Connecting...";
 
-    const liveBanner = el("div", { class: "pill-row" }, el("span", { class: "pill pill-indigo mono", text: "Starting investigation..." }));
+    const liveBanner = el(
+      "div",
+      { class: "pill-row" },
+      el("span", { class: "pill pill-indigo mono", text: "Starting investigation..." })
+    );
     const liveFeed = el("div", { class: "live-stream-feed" });
     invResult.replaceChildren(liveBanner, liveFeed);
 
@@ -817,6 +973,9 @@
           // Ignore parse failure
         }
         showError(`http_${response.status}`, detail);
+        liveBanner.replaceChildren(
+          el("span", { class: "pill pill-err mono", text: "Investigation failed" })
+        );
         invStatus.textContent = "Failed";
         return;
       }
@@ -843,7 +1002,7 @@
           const evt = JSON.parse(rawJson);
 
           if (evt.type === "step_start") {
-            invStatus.textContent = `Step ${evt.step} / ${evt.max_steps}...`;
+            invStatus.textContent = `Step ${evt.step} of ${evt.max_steps}...`;
             liveBanner.replaceChildren(
               el("span", {
                 class: "pill pill-indigo mono",
@@ -855,6 +1014,7 @@
             liveFeed.append(renderLiveToolCard(evt));
           } else if (evt.type === "final") {
             invConvInput.value = evt.response.conversation_id;
+            updateConvBadge(evt.response.conversation_id);
             invStatus.textContent = `Done (${evt.response.steps_used} steps)`;
             saveUiState({
               invConversationId: evt.response.conversation_id,
@@ -864,7 +1024,7 @@
           } else if (evt.type === "error") {
             let detail = evt.detail || "Investigation failed.";
             if (evt.error === "llm_not_configured") {
-              detail += " (Click Settings in the top bar to configure a provider & API key.)";
+              detail += " (Click Open Settings to add an API key.)";
             }
             showError(evt.error || "stream_error", detail);
             liveBanner.replaceChildren(
@@ -887,150 +1047,6 @@
     }
   });
 
-  document.getElementById("inv-question").addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-      event.preventDefault();
-      invForm.requestSubmit();
-    }
-  });
-
-  document.getElementById("ask-question").addEventListener("keydown", (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
-      event.preventDefault();
-      askForm.requestSubmit();
-    }
-  });
-
-  function makeCopyButton(textToCopy) {
-    const btn = el("button", {
-      type: "button",
-      class: "btn btn-ghost btn-sm",
-      text: "Copy Answer",
-      onClick: async () => {
-        try {
-          await navigator.clipboard.writeText(textToCopy);
-          btn.textContent = "Copied!";
-          setTimeout(() => {
-            btn.textContent = "Copy Answer";
-          }, 1500);
-        } catch {
-          btn.textContent = "Copy failed";
-        }
-      },
-    });
-    return btn;
-  }
-
-  // XSS-safe DOM-only Markdown renderer (textContent + createElement only)
-  function appendInlineMarkdown(parent, text) {
-    const tokenRe = /(`[^`]+`|\*\*[^*]+\*\*)/g;
-    let lastIndex = 0;
-    let match;
-    while ((match = tokenRe.exec(text)) !== null) {
-      if (match.index > lastIndex) {
-        parent.append(document.createTextNode(text.slice(lastIndex, match.index)));
-      }
-      const token = match[0];
-      if (token.startsWith("`") && token.endsWith("`")) {
-        parent.append(el("code", { class: "md-code-inline", text: token.slice(1, -1) }));
-      } else if (token.startsWith("**") && token.endsWith("**")) {
-        parent.append(el("strong", { text: token.slice(2, -2) }));
-      }
-      lastIndex = tokenRe.lastIndex;
-    }
-    if (lastIndex < text.length) {
-      parent.append(document.createTextNode(text.slice(lastIndex)));
-    }
-  }
-
-  function renderMarkdownBox(rawText) {
-    const box = el("div", { class: "answer-box md-body" });
-    const lines = String(rawText || "").replace(/\r\n/g, "\n").split("\n");
-    let i = 0;
-
-    while (i < lines.length) {
-      const line = lines[i];
-      const trimmed = line.trim();
-
-      if (!trimmed) {
-        i += 1;
-        continue;
-      }
-
-      // Fenced code block
-      if (trimmed.startsWith("```")) {
-        const codeLines = [];
-        i += 1;
-        while (i < lines.length && !lines[i].trim().startsWith("```")) {
-          codeLines.push(lines[i]);
-          i += 1;
-        }
-        if (i < lines.length) i += 1;
-        box.append(el("pre", { class: "code-block", text: codeLines.join("\n") }));
-        continue;
-      }
-
-      // Horizontal rule
-      if (/^[-*_]{3,}$/.test(trimmed)) {
-        box.append(el("hr", { class: "md-hr" }));
-        i += 1;
-        continue;
-      }
-
-      // Headings
-      const headingMatch = /^(#{1,4})\s+(.+)$/.exec(trimmed);
-      if (headingMatch) {
-        const level = headingMatch[1].length;
-        const h = el(level <= 2 ? "h3" : "h4", {
-          class: level <= 2 ? "md-h3" : "md-h4",
-        });
-        appendInlineMarkdown(h, headingMatch[2]);
-        box.append(h);
-        i += 1;
-        continue;
-      }
-
-      // Bullet or numbered list
-      if (/^([-*]|\d+\.)\s+/.test(trimmed)) {
-        const isOrdered = /^\d+\.\s+/.test(trimmed);
-        const listEl = el(isOrdered ? "ol" : "ul", { class: "md-list" });
-        while (i < lines.length) {
-          const itemTrim = lines[i].trim();
-          const itemMatch = /^(?:[-*]|\d+\.)\s+(.+)$/.exec(itemTrim);
-          if (!itemMatch) break;
-          const li = el("li");
-          appendInlineMarkdown(li, itemMatch[1]);
-          listEl.append(li);
-          i += 1;
-        }
-        box.append(listEl);
-        continue;
-      }
-
-      // Paragraph (collect consecutive plain lines)
-      const paraLines = [];
-      while (i < lines.length) {
-        const t = lines[i].trim();
-        if (
-          !t ||
-          t.startsWith("```") ||
-          /^#{1,4}\s+/.test(t) ||
-          /^[-*_]{3,}$/.test(t) ||
-          /^([-*]|\d+\.)\s+/.test(t)
-        ) {
-          break;
-        }
-        paraLines.push(t);
-        i += 1;
-      }
-      const p = el("p", { class: "md-p" });
-      appendInlineMarkdown(p, paraLines.join(" "));
-      box.append(p);
-    }
-
-    return box;
-  }
-
   function renderInvestigateResult(data, traceId) {
     const badges = el(
       "div",
@@ -1052,31 +1068,30 @@
           class: step.ok ? "pill pill-ok mono" : "pill pill-err mono",
           text: step.ok ? "OK" : "BLOCKED",
         });
-        const details = el(
-          "details",
-          { class: "trace-step" },
+        list.append(
           el(
-            "summary",
-            {},
-            el("span", { class: "pill mono", text: `step ${step.step}` }),
-            el("strong", { class: "mono", text: step.tool_name }),
-            statusPill,
-            el("span", { class: "muted mono", text: `${step.duration_ms} ms` })
-          ),
-          el(
-            "div",
-            { class: "trace-step-body" },
-            el("span", { class: "muted", text: "Arguments" }),
-            el("pre", { class: "code-block", text: JSON.stringify(step.arguments, null, 2) }),
-            el("span", { class: "muted", text: "Result preview" }),
-            el("pre", { class: "code-block", text: step.result_preview })
+            "details",
+            { class: "trace-step" },
+            el(
+              "summary",
+              {},
+              el("span", { class: "pill mono", text: `step ${step.step}` }),
+              el("strong", { class: "mono", text: step.tool_name }),
+              statusPill,
+              el("span", { class: "muted mono", text: `${step.duration_ms} ms` })
+            ),
+            el(
+              "div",
+              { class: "trace-step-body" },
+              el("span", { class: "muted", text: "Arguments" }),
+              el("pre", { class: "code-block", text: JSON.stringify(step.arguments, null, 2) }),
+              el("span", { class: "muted", text: "Result preview" }),
+              el("pre", { class: "code-block", text: step.result_preview })
+            )
           )
         );
-        list.append(details);
       }
       traceNodes.push(el("div", { class: "stack-sm" }, el("h3", { text: "Tool Trace" }), list));
-    } else {
-      traceNodes.push(el("p", { class: "muted", text: "No tool calls were needed for this turn." }));
     }
 
     invResult.replaceChildren(
@@ -1088,12 +1103,28 @@
     );
   }
 
-  // Tab 2: Ask + RAG
+  // Ask & RAG
   const askForm = document.getElementById("ask-form");
   const askResult = document.getElementById("ask-result");
   const askSpinner = document.getElementById("ask-spinner");
   const askStatus = document.getElementById("ask-status");
   const askSubmit = document.getElementById("ask-submit");
+
+  document.getElementById("ask-question").addEventListener("input", (event) => {
+    saveUiState({ askQuestion: event.target.value });
+  });
+  document.getElementById("ask-context").addEventListener("input", (event) => {
+    saveUiState({ askContext: event.target.value });
+  });
+  document.getElementById("ask-use-rag").addEventListener("change", (event) => {
+    saveUiState({ askUseRag: event.target.checked });
+  });
+  document.getElementById("ask-question").addEventListener("keydown", (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+      event.preventDefault();
+      askForm.requestSubmit();
+    }
+  });
 
   askForm.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -1145,9 +1176,9 @@
             { class: "hit-card" },
             el("span", {
               class: "mono",
-              text: `[${cite.source_path}:${cite.start_line}-${cite.end_line}]`,
+              text: `${cite.source_path}:${cite.start_line}-${cite.end_line}`,
             }),
-            el("span", { class: "muted mono", text: `cosine score: ${cite.score.toFixed(4)}` })
+            el("span", { class: "muted mono", text: `cosine ${cite.score.toFixed(4)}` })
           )
         );
       }
@@ -1163,7 +1194,7 @@
     );
   }
 
-  // Inline Ingest & Search
+  // Inline Ingest & Semantic Search
   document.getElementById("ingest-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const out = document.getElementById("ingest-result");
@@ -1178,7 +1209,7 @@
       });
       out.textContent = `Indexed ${data.files_indexed} files (${data.chunks_indexed} chunks, ${data.skipped_files} skipped).`;
     } catch {
-      out.textContent = "Ingest failed.";
+      out.textContent = "Indexing failed.";
     } finally {
       btn.disabled = false;
     }
@@ -1226,7 +1257,7 @@
     }
   });
 
-  // Tab 3: Traces
+  // Traces
   document.getElementById("traces-refresh").addEventListener("click", () => loadTraces());
 
   async function loadTraces(selectTraceId = null) {
@@ -1238,22 +1269,23 @@
       const { data } = await apiFetch("/api/v1/traces?limit=50");
       const totalTools = Object.values(data.tool_call_counts).reduce((a, b) => a + b, 0);
       kpis.replaceChildren(
-        renderKpiCard("Total Requests", data.total_requests),
-        renderKpiCard("Errors", data.error_count),
-        renderKpiCard("Avg Duration", `${data.avg_duration_ms} ms`),
-        renderKpiCard("Tool Calls", totalTools)
+        renderMetricItem("Total Requests", data.total_requests),
+        renderMetricItem("Errors", data.error_count),
+        renderMetricItem("Avg Duration", `${data.avg_duration_ms} ms`),
+        renderMetricItem("Tool Calls", totalTools)
       );
 
-      const countPills = Object.entries(data.tool_call_counts).map(([name, total]) => {
-        const errs = data.tool_error_counts[name] || 0;
-        const label = errs > 0 ? `${name}: ${total} (${errs} err)` : `${name}: ${total}`;
-        return el("span", { class: errs > 0 ? "pill pill-warn mono" : "pill mono", text: label });
-      });
-      counts.replaceChildren(...countPills);
+      counts.replaceChildren(
+        ...Object.entries(data.tool_call_counts).map(([name, total]) => {
+          const errs = data.tool_error_counts[name] || 0;
+          const label = errs > 0 ? `${name}: ${total} (${errs} err)` : `${name}: ${total}`;
+          return el("span", { class: errs > 0 ? "pill pill-warn mono" : "pill mono", text: label });
+        })
+      );
 
       if (!data.traces.length) {
         tbody.replaceChildren(
-          el("tr", {}, el("td", { colspan: "6", class: "muted", text: "No traces recorded yet." }))
+          el("tr", {}, el("td", { colspan: "5", class: "muted", text: "No traces recorded yet." }))
         );
         return;
       }
@@ -1262,8 +1294,11 @@
         ...data.traces.map((t) =>
           el(
             "tr",
-            {},
-            el("td", { class: "mono", text: t.trace_id.slice(0, 12) }),
+            {
+              class: "clickable-row",
+              onClick: () => loadTraceDetail(t.trace_id),
+            },
+            el("td", { class: "mono", text: t.trace_id.slice(0, 10) }),
             el("td", { class: "mono", text: t.endpoint }),
             el(
               "td",
@@ -1274,17 +1309,7 @@
               })
             ),
             el("td", { class: "mono", text: `${t.duration_ms} ms` }),
-            el("td", { class: "mono", text: `${t.tool_calls_total} (${t.tool_calls_failed} err)` }),
-            el(
-              "td",
-              {},
-              el("button", {
-                type: "button",
-                class: "btn btn-ghost btn-sm",
-                text: "Inspect",
-                onClick: () => loadTraceDetail(t.trace_id),
-              })
-            )
+            el("td", { class: "mono", text: `${t.tool_calls_total} (${t.tool_calls_failed} err)` })
           )
         )
       );
@@ -1293,7 +1318,7 @@
         await loadTraceDetail(selectTraceId);
       }
     } catch {
-      // Error banner already displayed by apiFetch
+      // Error banner already displayed
     }
   }
 
@@ -1309,7 +1334,7 @@
         el("span", { class: "pill mono", text: data.endpoint }),
         el("span", {
           class: data.status === "ok" ? "pill pill-ok mono" : "pill pill-err mono",
-          text: `${data.status} | ${data.duration_ms} ms`,
+          text: `${data.status} · ${data.duration_ms} ms`,
         }),
         data.error_code
           ? el("span", { class: "pill pill-err mono", text: data.error_code })
@@ -1318,7 +1343,7 @@
 
       const spansList = el("div", { class: "stack-sm" });
       if (!data.spans.length) {
-        spansList.append(el("p", { class: "muted", text: "No inner spans recorded for this endpoint." }));
+        spansList.append(el("p", { class: "muted", text: "No inner spans recorded for this request." }));
       } else {
         for (const span of data.spans) {
           spansList.append(
@@ -1348,7 +1373,7 @@
     }
   }
 
-  // Tab 4: Evaluations
+  // Evaluations
   const evalForm = document.getElementById("eval-form");
   const evalSubmit = document.getElementById("eval-submit");
   const evalSpinner = document.getElementById("eval-spinner");
@@ -1379,10 +1404,10 @@
     const casesBody = document.getElementById("eval-cases-tbody");
 
     kpis.replaceChildren(
-      renderKpiCard("Pass Rate", `${(report.pass_rate * 100).toFixed(1)}%`),
-      renderKpiCard("Passed / Total", `${report.passed_cases} / ${report.total_cases}`),
-      renderKpiCard("Duration", `${report.duration_ms.toFixed(1)} ms`),
-      renderKpiCard("Mode", report.mode)
+      renderMetricItem("Pass Rate", `${(report.pass_rate * 100).toFixed(1)}%`),
+      renderMetricItem("Passed / Total", `${report.passed_cases} / ${report.total_cases}`),
+      renderMetricItem("Duration", `${report.duration_ms.toFixed(1)} ms`),
+      renderMetricItem("Mode", report.mode)
     );
 
     const catRows = [];
@@ -1429,7 +1454,7 @@
     tables.hidden = false;
   }
 
-  // Runtime Settings Modal (<dialog> with light-dismiss fallback)
+  // Settings Modal
   const settingsDialog = document.getElementById("settings-dialog");
   const settingsForm = document.getElementById("settings-form");
   const setProvider = document.getElementById("set-provider");
@@ -1519,13 +1544,14 @@
     }
   });
 
-  // Restore saved browser session state (tab, drafts, last results)
+  // Restore saved browser session state
   function restoreSessionState() {
     if (typeof uiState.invQuestion === "string") {
       document.getElementById("inv-question").value = uiState.invQuestion;
     }
-    if (typeof uiState.invConversationId === "string") {
+    if (typeof uiState.invConversationId === "string" && uiState.invConversationId) {
       invConvInput.value = uiState.invConversationId;
+      updateConvBadge(uiState.invConversationId);
     }
     if (typeof uiState.invMaxSteps === "string") {
       document.getElementById("inv-max-steps").value = uiState.invMaxSteps;
@@ -1553,8 +1579,7 @@
     }
   }
 
+  syncToolsSummary();
   restoreSessionState();
-
-  // Initial load: populate header, workspaces, and Overview Bento dashboard immediately
   Promise.all([loadHealth(), loadWorkspaces(), loadOverview()]);
 })();

@@ -11,418 +11,486 @@
 <body>
   <a href="#workbench-main" class="skip-link">Skip to workbench</a>
 
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand-group">
-        <h1 class="brand-title">DevPilot</h1>
-        <span class="pill pill-neutral mono">v1.0.0</span>
-        <button type="button" id="health-pill" class="pill pill-neutral mono pill-btn" aria-live="polite" title="Click to configure provider &amp; model">Checking /health...</button>
-      </div>
-      <nav aria-label="Workbench utilities" class="topbar-actions">
-        <div class="workspace-picker">
-          <label for="workspace-select">Project</label>
-          <select id="workspace-select" class="mono" aria-label="Active workspace">
+  <div class="app-shell">
+    <!-- Persistent Left Sidebar -->
+    <aside class="sidebar" aria-label="Workbench navigation">
+      <div class="sidebar-top">
+        <div class="brand-row">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 17 10 11 4 5"></polyline>
+              <line x1="12" y1="19" x2="20" y2="19"></line>
+            </svg>
+          </div>
+          <h1 class="brand-title">DevPilot</h1>
+          <span class="version-tag mono">v1.0</span>
+        </div>
+
+        <div class="project-switcher">
+          <label for="workspace-select" class="sidebar-label">Project</label>
+          <select id="workspace-select" aria-label="Active project">
             <option value="">Loading...</option>
           </select>
-          <button type="button" id="open-folder-btn" class="btn btn-secondary btn-sm">Open Folder...</button>
+          <button type="button" id="open-folder-btn" class="btn btn-secondary btn-block">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span>Open Folder...</span>
+          </button>
         </div>
-        <button type="button" id="open-settings-btn" class="btn btn-secondary btn-sm">Settings</button>
-        <a href="/docs" class="btn btn-ghost btn-sm">API Docs</a>
-      </nav>
-    </div>
-  </header>
 
-  <main id="workbench-main" class="container" tabindex="-1">
-    <div id="error-banner" class="error-banner" role="alert" hidden>
-      <div class="error-banner-body">
-        <strong id="error-code" class="mono"></strong>
-        <p id="error-detail"></p>
+        <nav class="nav-list" role="tablist" aria-label="Workbench views" aria-orientation="vertical">
+          <button type="button" role="tab" id="tab-overview" class="nav-item" aria-selected="true" tabindex="0" data-panel="panel-overview">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="3" width="7" height="9" rx="1"></rect>
+              <rect x="14" y="3" width="7" height="5" rx="1"></rect>
+              <rect x="14" y="12" width="7" height="9" rx="1"></rect>
+              <rect x="3" y="16" width="7" height="5" rx="1"></rect>
+            </svg>
+            <span>Overview</span>
+          </button>
+
+          <button type="button" role="tab" id="tab-investigate" class="nav-item" aria-selected="false" tabindex="-1" data-panel="panel-investigate">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <span>Investigate</span>
+          </button>
+
+          <button type="button" role="tab" id="tab-explorer" class="nav-item" aria-selected="false" tabindex="-1" data-panel="panel-explorer">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="16 18 22 12 16 6"></polyline>
+              <polyline points="8 6 2 12 8 18"></polyline>
+            </svg>
+            <span>Code Explorer</span>
+          </button>
+
+          <button type="button" role="tab" id="tab-ask" class="nav-item" aria-selected="false" tabindex="-1" data-panel="panel-ask">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+            <span>Ask &amp; RAG</span>
+          </button>
+
+          <button type="button" role="tab" id="tab-traces" class="nav-item" aria-selected="false" tabindex="-1" data-panel="panel-traces">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
+            </svg>
+            <span>Traces</span>
+          </button>
+
+          <button type="button" role="tab" id="tab-evals" class="nav-item" aria-selected="false" tabindex="-1" data-panel="panel-evals">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M9 11l3 3L22 4"></path>
+              <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"></path>
+            </svg>
+            <span>Evaluations</span>
+          </button>
+        </nav>
       </div>
-      <div class="error-banner-actions">
-        <button type="button" id="error-open-settings" class="btn btn-secondary btn-sm" hidden>Open Settings</button>
-        <button type="button" id="error-dismiss" class="btn btn-ghost btn-sm" aria-label="Dismiss error">Dismiss</button>
+
+      <div class="sidebar-footer">
+        <button type="button" id="health-pill" class="status-btn" aria-live="polite" title="Configure AI provider &amp; API key">
+          <span id="health-dot" class="status-dot"></span>
+          <span class="status-text">
+            <strong id="health-model">Checking...</strong>
+            <span id="health-sub" class="muted">Provider settings</span>
+          </span>
+        </button>
+
+        <div class="footer-links">
+          <button type="button" id="open-settings-btn" class="link-btn">Settings</button>
+          <a href="/docs" class="link-btn">API Docs</a>
+        </div>
       </div>
-    </div>
+    </aside>
 
-    <div id="setup-callout" class="setup-callout" hidden>
-      <div class="stack-xs">
-        <strong>AI provider key not configured yet</strong>
-        <p class="muted">Overview, Code Explorer, and Offline Evaluations work immediately. Add a Gemini, OpenAI, or local Ollama key to unlock AI Investigate &amp; Ask.</p>
+    <!-- Main Workspace Area -->
+    <main id="workbench-main" class="workspace-main" tabindex="-1">
+      <div id="error-banner" class="alert-bar alert-error" role="alert" hidden>
+        <div class="alert-body">
+          <strong id="error-code" class="mono"></strong>
+          <p id="error-detail"></p>
+        </div>
+        <div class="alert-actions">
+          <button type="button" id="error-open-settings" class="btn btn-secondary btn-sm" hidden>Open Settings</button>
+          <button type="button" id="error-dismiss" class="btn btn-ghost btn-sm" aria-label="Dismiss error">Dismiss</button>
+        </div>
       </div>
-      <button type="button" id="setup-callout-btn" class="btn btn-primary btn-sm">Configure Provider</button>
-    </div>
 
-    <div class="tablist" role="tablist" aria-label="DevPilot Workbench">
-      <button type="button" role="tab" id="tab-overview" class="tab-btn" aria-selected="true" tabindex="0" data-panel="panel-overview">Overview</button>
-      <button type="button" role="tab" id="tab-investigate" class="tab-btn" aria-selected="false" tabindex="-1" data-panel="panel-investigate">Investigate</button>
-      <button type="button" role="tab" id="tab-ask" class="tab-btn" aria-selected="false" tabindex="-1" data-panel="panel-ask">Ask + RAG</button>
-      <button type="button" role="tab" id="tab-traces" class="tab-btn" aria-selected="false" tabindex="-1" data-panel="panel-traces">Traces</button>
-      <button type="button" role="tab" id="tab-evals" class="tab-btn" aria-selected="false" tabindex="-1" data-panel="panel-evals">Evaluations</button>
-    </div>
+      <div id="setup-callout" class="alert-bar alert-info" hidden>
+        <div class="alert-body">
+          <strong>Connect an AI provider to unlock Investigate &amp; Ask</strong>
+          <p class="muted">Overview, Code Explorer, and Offline Evaluations already work locally with zero API key.</p>
+        </div>
+        <button type="button" id="setup-callout-btn" class="btn btn-primary btn-sm">Add API Key</button>
+      </div>
 
-    <!-- 0. Overview (Default Bento Command Dashboard) -->
-    <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="panel">
-      <div class="bento-grid">
-        <!-- Hero & Stack Card -->
-        <article class="card bento-hero">
-          <div class="card-head">
-            <div class="hero-title-row">
-              <h2 id="ov-name" class="hero-title">Scanning workspace...</h2>
-              <span id="ov-branch" class="pill pill-indigo mono" hidden></span>
+      <!-- 1. Overview -->
+      <section id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" class="view-panel">
+        <div class="view-wrap">
+          <header class="view-header">
+            <div class="view-title-group">
+              <div class="title-line">
+                <h2 id="ov-name">Scanning project...</h2>
+                <span id="ov-branch" class="badge badge-accent mono" hidden></span>
+              </div>
+              <p id="ov-path" class="muted mono path-line"></p>
             </div>
-            <button type="button" id="ov-refresh" class="btn btn-ghost btn-sm">Rescan</button>
+            <div class="header-actions">
+              <button type="button" id="ov-open-explorer" class="btn btn-secondary btn-sm">Browse Code</button>
+              <button type="button" id="ov-refresh" class="btn btn-ghost btn-sm">Rescan</button>
+            </div>
+          </header>
+
+          <p id="ov-summary" class="lead-text">Loading repository report...</p>
+
+          <div id="ov-stats" class="metric-bar"></div>
+
+          <!-- Primary Command Bar -->
+          <div class="command-surface">
+            <form id="ov-quick-form" class="command-form">
+              <label for="ov-quick-input" class="visually-hidden">Investigate this project</label>
+              <input id="ov-quick-input" type="text" placeholder="Ask DevPilot to investigate architecture, bugs, or recent changes..." required>
+              <button type="submit" class="btn btn-primary">Investigate</button>
+            </form>
+            <div id="ov-prompts" class="prompt-chips"></div>
           </div>
-          <p id="ov-path" class="muted mono path-line"></p>
-          <p id="ov-summary" class="hero-summary">Loading repository report...</p>
 
-          <div id="ov-stats" class="stat-strip"></div>
-
-          <div class="meta-columns">
-            <div class="stack-xs">
-              <span class="meta-label">Technologies</span>
-              <div id="ov-techs" class="pill-row balanced-pills"></div>
+          <div class="overview-columns">
+            <div class="col-primary">
+              <div class="section-head">
+                <h3>Actionable Findings</h3>
+                <span id="ov-findings-count" class="badge mono">0</span>
+              </div>
+              <div id="ov-findings" class="findings-list">
+                <p class="empty-state">Scanning repository for large files, TODO hotspots, and hygiene...</p>
+              </div>
             </div>
-            <div class="stack-xs">
-              <span class="meta-label">Integrations &amp; Tooling</span>
-              <div id="ov-integrations" class="pill-row balanced-pills"></div>
+
+            <div class="col-aside">
+              <div class="aside-section">
+                <h3>Technologies</h3>
+                <div id="ov-techs" class="pill-row"></div>
+              </div>
+
+              <div class="aside-section">
+                <h3>Integrations &amp; Tooling</h3>
+                <div id="ov-integrations" class="pill-row"></div>
+              </div>
+
+              <div class="aside-section">
+                <div class="section-head">
+                  <h3>Runtime &amp; Sandbox</h3>
+                  <button type="button" id="ov-open-settings" class="link-btn">Configure</button>
+                </div>
+                <dl id="sys-model-dl" class="kv-list"></dl>
+                <ul id="sys-security-list" class="guardrail-list"></ul>
+              </div>
+
+              <div class="aside-section">
+                <div class="section-head">
+                  <h3>Recent Traces</h3>
+                  <button type="button" id="ov-view-traces" class="link-btn">View all</button>
+                </div>
+                <div id="sys-recent-traces" class="stack-xs">
+                  <p class="empty-state">No traces yet.</p>
+                </div>
+              </div>
             </div>
           </div>
-        </article>
+        </div>
+      </section>
 
-        <!-- AI Assistant Quick-Launch & Smart Suggestions -->
-        <article class="card bento-launch">
-          <div class="card-head">
-            <h2>Quick Investigate</h2>
-            <span class="pill pill-indigo mono">Agent</span>
-          </div>
-          <p class="muted">Launch a multi-step investigation or pick a suggestion tailored to this repository.</p>
-          <form id="ov-quick-form" class="inline-form">
-            <div class="field grow">
-              <label for="ov-quick-input" class="visually-hidden">Ask a question about this workspace</label>
-              <input id="ov-quick-input" type="text" placeholder="Ask DevPilot to investigate this repo..." required>
+      <!-- 2. Investigate (Chat-First Full-Width Canvas + Bottom Composer) -->
+      <section id="panel-investigate" role="tabpanel" aria-labelledby="tab-investigate" class="view-panel" hidden>
+        <div class="investigate-shell">
+          <header class="view-header compact-header">
+            <div>
+              <h2>Investigate</h2>
+              <p class="muted">Multi-step code inspection with live tool tracing and sandbox guardrails.</p>
             </div>
-            <button type="submit" class="btn btn-primary">Investigate</button>
+            <div class="header-actions">
+              <span id="inv-conv-badge" class="badge mono" hidden></span>
+              <button type="button" id="inv-new-conv" class="btn btn-secondary btn-sm">New Chat</button>
+            </div>
+          </header>
+
+          <div id="inv-result" class="investigate-output">
+            <div class="empty-hero">
+              <h3>What would you like to investigate?</h3>
+              <p class="muted">DevPilot reads real files in your active project, runs read-only git diffs, and cites exact paths.</p>
+            </div>
+          </div>
+
+          <form id="investigate-form" class="composer-card">
+            <label for="inv-question" class="visually-hidden">Investigation question</label>
+            <textarea id="inv-question" rows="3" required placeholder="Ask about architecture, trace a bug, or review uncommitted git changes..."></textarea>
+
+            <div class="composer-bar">
+              <div class="composer-controls">
+                <label class="inline-select">
+                  <span>Max steps</span>
+                  <select id="inv-max-steps">
+                    <option value="2">2</option>
+                    <option value="3">3</option>
+                    <option value="5" selected>5</option>
+                    <option value="7">7</option>
+                    <option value="10">10</option>
+                  </select>
+                </label>
+
+                <details class="tools-popover">
+                  <summary id="inv-tools-summary">Tools (6/6)</summary>
+                  <div class="tools-popover-body">
+                    <label class="check-item"><input type="checkbox" name="allowed_tools" value="project_overview" checked> <span class="mono">project_overview</span></label>
+                    <label class="check-item"><input type="checkbox" name="allowed_tools" value="list_files" checked> <span class="mono">list_files</span></label>
+                    <label class="check-item"><input type="checkbox" name="allowed_tools" value="read_file" checked> <span class="mono">read_file</span></label>
+                    <label class="check-item"><input type="checkbox" name="allowed_tools" value="search_code" checked> <span class="mono">search_code</span></label>
+                    <label class="check-item"><input type="checkbox" name="allowed_tools" value="git_status_and_diff" checked> <span class="mono">git_status_and_diff</span></label>
+                    <label class="check-item"><input type="checkbox" name="allowed_tools" value="search_docs" checked> <span class="mono">search_docs</span></label>
+                  </div>
+                </details>
+
+                <input id="inv-conversation-id" type="hidden">
+                <span id="inv-spinner" class="spinner" hidden aria-hidden="true"></span>
+                <span id="inv-status" class="muted"></span>
+              </div>
+
+              <div class="composer-submit">
+                <span class="kbd-hint">Ctrl+Enter</span>
+                <button type="submit" id="inv-submit" class="btn btn-primary">Run Investigation</button>
+              </div>
+            </div>
           </form>
-          <div id="ov-prompts" class="prompt-list"></div>
-        </article>
+        </div>
+      </section>
 
-        <!-- Actionable Findings & Health Report -->
-        <article class="card bento-findings">
-          <div class="card-head">
-            <h2>Actionable Findings</h2>
-            <span id="ov-findings-count" class="pill mono">0</span>
+      <!-- 3. Code Explorer (Dedicated Full-Height IDE Split) -->
+      <section id="panel-explorer" role="tabpanel" aria-labelledby="tab-explorer" class="view-panel" hidden>
+        <div class="explorer-shell">
+          <div class="explorer-tree">
+            <div class="explorer-tree-head">
+              <h2>Files</h2>
+              <label for="ex-filter" class="visually-hidden">Filter workspace files</label>
+              <input id="ex-filter" type="text" class="mono" placeholder="Filter (e.g. *.py)...">
+            </div>
+            <div id="ex-file-list" class="file-list" role="list"></div>
           </div>
-          <div id="ov-findings" class="findings-list">
-            <p class="empty-state">Scanning for large files, TODO/FIXME hotspots, and repo hygiene...</p>
-          </div>
-        </article>
 
-        <!-- Code Explorer & File Preview -->
-        <article class="card bento-explorer">
-          <div class="card-head">
-            <h2>Code Explorer</h2>
-            <div class="explorer-head-actions">
-              <span id="ex-current-path" class="muted mono">Select a file</span>
-              <button type="button" id="ex-review-btn" class="btn btn-secondary btn-sm" disabled>Explain / Review File</button>
+          <div class="explorer-pane">
+            <div class="explorer-pane-head">
+              <span id="ex-current-path" class="mono path-line">Select a file</span>
+              <button type="button" id="ex-review-btn" class="btn btn-primary btn-sm" disabled>Explain / Review with AI</button>
+            </div>
+            <div id="ex-code" class="code-viewer">
+              <p class="empty-state">Select any file from the left tree to inspect its source safely.</p>
             </div>
           </div>
-          <div class="explorer-layout">
-            <div class="explorer-sidebar">
-              <div class="field">
-                <label for="ex-filter" class="visually-hidden">Filter workspace files</label>
-                <input id="ex-filter" type="text" class="mono" placeholder="Filter files (e.g. *.py)...">
+        </div>
+      </section>
+
+      <!-- 4. Ask & RAG -->
+      <section id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" class="view-panel" hidden>
+        <div class="view-wrap">
+          <header class="view-header">
+            <div>
+              <h2>Ask &amp; RAG</h2>
+              <p class="muted">Single-turn schema-validated answers with optional vector-indexed documentation citations.</p>
+            </div>
+          </header>
+
+          <div class="split-2">
+            <div class="stack">
+              <form id="ask-form" class="surface-box form-stack">
+                <div class="field">
+                  <label for="ask-question">Question</label>
+                  <textarea id="ask-question" rows="4" required placeholder="How does DevPilot prevent duplicate chunks when re-indexing?"></textarea>
+                </div>
+
+                <div class="field">
+                  <label for="ask-context">Extra Context (optional)</label>
+                  <textarea id="ask-context" rows="2" placeholder="Optional code snippet or notes"></textarea>
+                </div>
+
+                <div class="row-inline">
+                  <label class="check-item">
+                    <input id="ask-use-rag" type="checkbox">
+                    <span>Ground with indexed docs (RAG)</span>
+                  </label>
+                  <label class="inline-select">
+                    <span>Top-K</span>
+                    <input id="ask-top-k" type="number" min="1" max="20" value="4" class="num-sm">
+                  </label>
+                </div>
+
+                <div class="form-actions">
+                  <button type="submit" id="ask-submit" class="btn btn-primary">Ask DevPilot</button>
+                  <span class="kbd-hint">Ctrl+Enter</span>
+                  <span id="ask-spinner" class="spinner" hidden aria-hidden="true"></span>
+                  <span id="ask-status" class="muted"></span>
+                </div>
+              </form>
+
+              <details class="surface-box">
+                <summary class="disclosure-summary">Index Folder &amp; Semantic Search</summary>
+                <div class="disclosure-body stack">
+                  <form id="ingest-form" class="inline-form">
+                    <div class="field grow">
+                      <label for="ingest-dir">Folder inside active project</label>
+                      <input id="ingest-dir" type="text" class="mono" value="docs" required>
+                    </div>
+                    <button type="submit" id="ingest-submit" class="btn btn-secondary">Index</button>
+                  </form>
+                  <div id="ingest-result" class="muted mono"></div>
+
+                  <form id="search-form" class="inline-form">
+                    <div class="field grow">
+                      <label for="search-query">Test semantic search</label>
+                      <input id="search-query" type="text" placeholder="pgvector cosine distance" required>
+                    </div>
+                    <button type="submit" id="search-submit" class="btn btn-secondary">Search</button>
+                  </form>
+                  <div id="search-results" class="stack-sm"></div>
+                </div>
+              </details>
+            </div>
+
+            <div class="surface-box">
+              <h3>Answer</h3>
+              <div id="ask-result" class="result-body">
+                <p class="empty-state">Ask a question to see structured key points, next actions, and citations.</p>
               </div>
-              <div id="ex-file-list" class="file-list" role="list"></div>
             </div>
-            <div class="explorer-viewer">
-              <div id="ex-code" class="code-viewer">
-                <p class="empty-state">Click any file on the left to inspect its source lines safely.</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Traces -->
+      <section id="panel-traces" role="tabpanel" aria-labelledby="tab-traces" class="view-panel" hidden>
+        <div class="view-wrap">
+          <header class="view-header">
+            <div>
+              <h2>Execution Traces</h2>
+              <p class="muted">Inspect latency, tool calls, retries, and errors across every API request.</p>
+            </div>
+            <button type="button" id="traces-refresh" class="btn btn-secondary btn-sm">Refresh</button>
+          </header>
+
+          <div id="traces-kpis" class="metric-bar"></div>
+          <div id="traces-tool-counts" class="pill-row"></div>
+
+          <div class="split-2 traces-grid">
+            <div class="surface-box">
+              <h3>Recent Requests</h3>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <caption class="visually-hidden">Recent DevPilot API traces</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Trace</th>
+                      <th scope="col">Endpoint</th>
+                      <th scope="col">Status</th>
+                      <th scope="col">Duration</th>
+                      <th scope="col">Tools</th>
+                    </tr>
+                  </thead>
+                  <tbody id="traces-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="surface-box">
+              <h3>Span Breakdown</h3>
+              <div id="trace-detail" class="result-body">
+                <p class="empty-state">Click any request row on the left to inspect its ordered LLM, tool, and RAG spans.</p>
               </div>
             </div>
           </div>
-        </article>
+        </div>
+      </section>
 
-        <!-- System Cards Row -->
-        <article class="card bento-sys">
-          <div class="card-head">
-            <h3>Active Model &amp; Provider</h3>
-            <div class="pill-row">
-              <span id="sys-key-pill" class="pill mono">...</span>
-              <button type="button" id="ov-open-settings" class="btn btn-ghost btn-sm">Configure</button>
+      <!-- 6. Evaluations -->
+      <section id="panel-evals" role="tabpanel" aria-labelledby="tab-evals" class="view-panel" hidden>
+        <div class="view-wrap">
+          <header class="view-header">
+            <div>
+              <h2>Evaluations</h2>
+              <p class="muted">Verify retrieval recall, tool safety blocks, and hallucination grounding against the 12-case golden dataset.</p>
             </div>
-          </div>
-          <dl id="sys-model-dl" class="kv-list"></dl>
-        </article>
+          </header>
 
-        <article class="card bento-sys">
-          <div class="card-head">
-            <h3>Security &amp; Sandbox</h3>
-            <span class="pill pill-ok mono">Enforced</span>
-          </div>
-          <ul id="sys-security-list" class="guardrail-list"></ul>
-        </article>
-
-        <article class="card bento-sys">
-          <div class="card-head">
-            <h3>Recent Activity</h3>
-            <button type="button" id="ov-view-traces" class="btn btn-ghost btn-sm">All Traces</button>
-          </div>
-          <div id="sys-recent-traces" class="stack-xs">
-            <p class="empty-state">No API traces recorded yet.</p>
-          </div>
-        </article>
-      </div>
-    </section>
-
-    <!-- 1. Investigate Tab -->
-    <section id="panel-investigate" role="tabpanel" aria-labelledby="tab-investigate" class="panel" hidden>
-      <div class="panel-grid">
-        <form id="investigate-form" class="card form-stack">
-          <h2>Agent Investigation</h2>
-          <p class="muted">Run a bounded multi-step ReAct loop with tool permission narrowing and conversation state.</p>
-
-          <div class="field">
-            <label for="inv-question">Question</label>
-            <textarea id="inv-question" rows="4" required placeholder="Inspect this repository and summarize how structured output validation works."></textarea>
-          </div>
-
-          <div class="row-2">
-            <div class="field">
-              <label for="inv-conversation-id">Conversation ID (optional)</label>
-              <div class="input-inline">
-                <input id="inv-conversation-id" type="text" class="mono" placeholder="Auto-created on first turn">
-                <button type="button" id="inv-new-conv" class="btn btn-ghost btn-sm">New</button>
-              </div>
-            </div>
-            <div class="field">
-              <label for="inv-max-steps">Max Steps (1-10)</label>
-              <select id="inv-max-steps">
-                <option value="1">1</option>
-                <option value="2">2</option>
-                <option value="3">3</option>
-                <option value="4">4</option>
-                <option value="5" selected>5 (default)</option>
-                <option value="6">6</option>
-                <option value="7">7</option>
-                <option value="8">8</option>
-                <option value="9">9</option>
-                <option value="10">10 (hard cap)</option>
+          <form id="eval-form" class="surface-box inline-form">
+            <div class="field grow">
+              <label for="eval-mode">Mode</label>
+              <select id="eval-mode">
+                <option value="offline" selected>Offline — Deterministic (Zero API Cost)</option>
+                <option value="live">Live — Active Provider</option>
               </select>
             </div>
-          </div>
-
-          <fieldset class="tool-fieldset">
-            <legend>Allowed Tools (narrowing subset)</legend>
-            <div class="checkbox-grid">
-              <label class="check-item"><input type="checkbox" name="allowed_tools" value="project_overview" checked> <span class="mono">project_overview</span></label>
-              <label class="check-item"><input type="checkbox" name="allowed_tools" value="list_files" checked> <span class="mono">list_files</span></label>
-              <label class="check-item"><input type="checkbox" name="allowed_tools" value="read_file" checked> <span class="mono">read_file</span></label>
-              <label class="check-item"><input type="checkbox" name="allowed_tools" value="search_code" checked> <span class="mono">search_code</span></label>
-              <label class="check-item"><input type="checkbox" name="allowed_tools" value="git_status_and_diff" checked> <span class="mono">git_status_and_diff</span></label>
-              <label class="check-item"><input type="checkbox" name="allowed_tools" value="search_docs" checked> <span class="mono">search_docs</span></label>
-            </div>
-          </fieldset>
-
-          <div class="form-actions">
-            <button type="submit" id="inv-submit" class="btn btn-primary">Run Investigation</button>
-            <span class="muted kbd-hint">Ctrl+Enter</span>
-            <span id="inv-spinner" class="spinner" hidden aria-hidden="true"></span>
-            <span id="inv-status" class="muted mono"></span>
-          </div>
-        </form>
-
-        <div class="card result-card">
-          <h2>Investigation Result</h2>
-          <div id="inv-result" class="result-body">
-            <p class="empty-state">Submit a question to inspect the codebase and view the step-by-step tool trace.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 2. Ask + RAG Tab -->
-    <section id="panel-ask" role="tabpanel" aria-labelledby="tab-ask" class="panel" hidden>
-      <div class="panel-grid">
-        <div class="stack">
-          <form id="ask-form" class="card form-stack">
-            <h2>Ask DevPilot</h2>
-            <p class="muted">Strictly schema-validated Q&amp;A with optional RAG retrieval and line-bounded citations.</p>
-
-            <div class="field">
-              <label for="ask-question">Question</label>
-              <textarea id="ask-question" rows="3" required placeholder="How does DevPilot avoid duplicate chunks when re-indexing?"></textarea>
-            </div>
-
-            <div class="field">
-              <label for="ask-context">Project Context (optional)</label>
-              <textarea id="ask-context" rows="2" placeholder="Optional code snippet, stack, or notes"></textarea>
-            </div>
-
-            <div class="row-2 align-end">
-              <label class="check-item">
-                <input id="ask-use-rag" type="checkbox">
-                <span>Use RAG grounding</span>
-              </label>
-              <div class="field">
-                <label for="ask-top-k">Top-K Chunks (1-20)</label>
-                <input id="ask-top-k" type="number" min="1" max="20" value="4">
-              </div>
-            </div>
-
             <div class="form-actions">
-              <button type="submit" id="ask-submit" class="btn btn-primary">Ask DevPilot</button>
-              <span class="muted kbd-hint">Ctrl+Enter</span>
-              <span id="ask-spinner" class="spinner" hidden aria-hidden="true"></span>
-              <span id="ask-status" class="muted mono"></span>
+              <button type="submit" id="eval-submit" class="btn btn-primary">Run Evaluation</button>
+              <span id="eval-spinner" class="spinner" hidden aria-hidden="true"></span>
             </div>
           </form>
 
-          <details class="card disclosure" open>
-            <summary class="disclosure-summary">Ingest &amp; Semantic Search</summary>
-            <div class="disclosure-body stack">
-              <form id="ingest-form" class="inline-form">
-                <div class="field grow">
-                  <label for="ingest-dir">Directory to Ingest</label>
-                  <input id="ingest-dir" type="text" class="mono" value="docs" required>
-                </div>
-                <button type="submit" id="ingest-submit" class="btn btn-secondary">Ingest</button>
-              </form>
-              <div id="ingest-result" class="mono muted"></div>
+          <div id="eval-kpis" class="metric-bar"></div>
 
-              <form id="search-form" class="inline-form">
-                <div class="field grow">
-                  <label for="search-query">Quick Semantic Search</label>
-                  <input id="search-query" type="text" placeholder="pgvector cosine distance" required>
-                </div>
-                <button type="submit" id="search-submit" class="btn btn-secondary">Search</button>
-              </form>
-              <div id="search-results" class="stack-sm"></div>
+          <div id="eval-tables" class="stack" hidden>
+            <div class="surface-box">
+              <h3>Category Averages</h3>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <caption class="visually-hidden">Average evaluation metrics by category</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Category</th>
+                      <th scope="col">Metric</th>
+                      <th scope="col">Score</th>
+                    </tr>
+                  </thead>
+                  <tbody id="eval-cat-tbody"></tbody>
+                </table>
+              </div>
             </div>
-          </details>
-        </div>
 
-        <div class="card result-card">
-          <h2>Structured Answer</h2>
-          <div id="ask-result" class="result-body">
-            <p class="empty-state">Ask a question to inspect validated key points, next actions, and RAG citations.</p>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. Traces Tab -->
-    <section id="panel-traces" role="tabpanel" aria-labelledby="tab-traces" class="panel" hidden>
-      <div class="stack">
-        <div class="toolbar">
-          <h2>Execution Traces &amp; Reliability</h2>
-          <button type="button" id="traces-refresh" class="btn btn-secondary">Refresh Traces</button>
-        </div>
-
-        <div id="traces-kpis" class="kpi-grid"></div>
-        <div id="traces-tool-counts" class="pill-row"></div>
-
-        <div class="panel-grid traces-layout">
-          <div class="card">
-            <h3>Recent Requests</h3>
-            <div class="table-wrap">
-              <table class="data-table">
-                <caption class="visually-hidden">Recent DevPilot API execution traces</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Trace ID</th>
-                    <th scope="col">Endpoint</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Duration</th>
-                    <th scope="col">Tools</th>
-                    <th scope="col">Action</th>
-                  </tr>
-                </thead>
-                <tbody id="traces-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="card">
-            <h3>Span Breakdown</h3>
-            <div id="trace-detail" class="result-body">
-              <p class="empty-state">Select a trace row or click an X-Trace-Id pill to inspect ordered llm, tool, and rag spans.</p>
+            <div class="surface-box">
+              <h3>Golden Dataset Results</h3>
+              <div class="table-wrap">
+                <table class="data-table">
+                  <caption class="visually-hidden">Per-case evaluation results</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Case</th>
+                      <th scope="col">Category</th>
+                      <th scope="col">Result</th>
+                      <th scope="col">Metrics</th>
+                      <th scope="col">Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody id="eval-cases-tbody"></tbody>
+                </table>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
+      </section>
+    </main>
+  </div>
 
-    <!-- 4. Evaluations Tab -->
-    <section id="panel-evals" role="tabpanel" aria-labelledby="tab-evals" class="panel" hidden>
-      <div class="stack">
-        <form id="eval-form" class="card inline-form">
-          <div class="field grow">
-            <label for="eval-mode">Evaluation Mode</label>
-            <select id="eval-mode">
-              <option value="offline" selected>Offline — Zero API Key (Deterministic)</option>
-              <option value="live">Live — Configured Provider (.env)</option>
-            </select>
-          </div>
-          <div class="form-actions">
-            <button type="submit" id="eval-submit" class="btn btn-primary">Run Evaluation</button>
-            <span id="eval-spinner" class="spinner" hidden aria-hidden="true"></span>
-          </div>
-        </form>
-
-        <div id="eval-kpis" class="kpi-grid"></div>
-
-        <div id="eval-tables" class="stack" hidden>
-          <div class="card">
-            <h3>Category Average Metrics</h3>
-            <div class="table-wrap">
-              <table class="data-table">
-                <caption class="visually-hidden">Average evaluation metrics by category</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Category</th>
-                    <th scope="col">Metric</th>
-                    <th scope="col">Score</th>
-                  </tr>
-                </thead>
-                <tbody id="eval-cat-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-
-          <div class="card">
-            <h3>Golden Dataset Results</h3>
-            <div class="table-wrap">
-              <table class="data-table">
-                <caption class="visually-hidden">Per-case evaluation results</caption>
-                <thead>
-                  <tr>
-                    <th scope="col">Case ID</th>
-                    <th scope="col">Category</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Metrics</th>
-                    <th scope="col">Notes</th>
-                  </tr>
-                </thead>
-                <tbody id="eval-cases-tbody"></tbody>
-              </table>
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-  </main>
-
+  <!-- Open Folder Dialog -->
   <dialog id="workspace-dialog" class="modal-dialog" closedby="any" aria-labelledby="workspace-dialog-title">
     <div class="modal-form">
-      <div class="card-head">
+      <div class="modal-head">
         <h2 id="workspace-dialog-title">Open Project Folder</h2>
-        <button type="button" id="workspace-close-btn" class="btn btn-ghost btn-sm" aria-label="Close folder dialog">Close</button>
+        <button type="button" id="workspace-close-btn" class="btn btn-ghost btn-sm" aria-label="Close">Close</button>
       </div>
-      <p class="muted">Pick any local project folder on your machine — no <code>.env</code> editing or restart needed.</p>
+      <p class="muted">Select any local project folder — remembered automatically across restarts.</p>
 
       <div class="browse-box">
         <button type="button" id="ws-browse-btn" class="btn btn-primary">Browse Computer...</button>
-        <span id="ws-browse-status" class="muted mono"></span>
+        <span id="ws-browse-status" class="muted"></span>
       </div>
 
       <form id="ws-open-form" class="inline-form">
@@ -430,30 +498,30 @@
           <label for="ws-path-input">Or paste a folder path</label>
           <input id="ws-path-input" type="text" class="mono" placeholder="D:\projects\my-app" required>
         </div>
-        <button type="submit" id="ws-open-submit" class="btn btn-secondary">Open Path</button>
+        <button type="submit" id="ws-open-submit" class="btn btn-secondary">Open</button>
       </form>
 
       <div class="stack-xs">
-        <span class="meta-label">Available &amp; Saved Projects</span>
+        <span class="sidebar-label">Detected &amp; Saved Projects</span>
         <div id="ws-dialog-list" class="ws-dialog-list"></div>
       </div>
     </div>
   </dialog>
 
+  <!-- Settings Dialog -->
   <dialog id="settings-dialog" class="modal-dialog" closedby="any" aria-labelledby="settings-dialog-title">
     <form id="settings-form" class="modal-form">
-      <div class="card-head">
-        <h2 id="settings-dialog-title">Runtime Provider Settings</h2>
-        <button type="button" id="settings-close-btn" class="btn btn-ghost btn-sm" aria-label="Close settings">Close</button>
+      <div class="modal-head">
+        <h2 id="settings-dialog-title">Provider Settings</h2>
+        <button type="button" id="settings-close-btn" class="btn btn-ghost btn-sm" aria-label="Close">Close</button>
       </div>
-      <p class="muted">Changes apply immediately in memory for this session without restarting uvicorn. API keys are never echoed back.</p>
 
       <div class="stack-xs">
-        <span class="meta-label">Quick Presets</span>
+        <span class="sidebar-label">Quick Presets</span>
         <div class="pill-row">
-          <button type="button" class="btn btn-ghost btn-sm preset-btn" data-preset="gemini">Gemini 3.5 Flash Lite</button>
-          <button type="button" class="btn btn-ghost btn-sm preset-btn" data-preset="openai">OpenAI GPT-4o Mini</button>
-          <button type="button" class="btn btn-ghost btn-sm preset-btn" data-preset="ollama">Ollama (Local)</button>
+          <button type="button" class="btn btn-secondary btn-sm preset-btn" data-preset="gemini">Gemini 3.5 Flash Lite</button>
+          <button type="button" class="btn btn-secondary btn-sm preset-btn" data-preset="openai">OpenAI GPT-4o Mini</button>
+          <button type="button" class="btn btn-secondary btn-sm preset-btn" data-preset="ollama">Ollama (Local)</button>
         </div>
       </div>
 
@@ -467,7 +535,7 @@
           </select>
         </div>
         <div class="field">
-          <label for="set-max-steps">Default Max Steps (1-10)</label>
+          <label for="set-max-steps">Default Max Steps</label>
           <input id="set-max-steps" type="number" min="1" max="10" value="5">
         </div>
       </div>
@@ -478,29 +546,30 @@
       </div>
 
       <div class="field">
-        <label for="set-base-url">Base URL (optional — e.g. http://localhost:11434/v1 for Ollama)</label>
+        <label for="set-base-url">Base URL (optional — e.g. http://localhost:11434/v1)</label>
         <input id="set-base-url" type="text" class="mono" placeholder="Leave blank for provider default">
       </div>
 
       <div class="field">
-        <label for="set-api-key">API Key (leave blank to keep current key)</label>
+        <label for="set-api-key">API Key (leave blank to keep current)</label>
         <span id="set-key-hint" class="muted mono"></span>
-        <input id="set-api-key" type="password" class="mono" autocomplete="off" placeholder="Enter new API key">
+        <input id="set-api-key" type="password" class="mono" autocomplete="off" placeholder="Paste API key">
       </div>
 
-      <label class="check-item">
-        <input id="set-persist-env" type="checkbox" checked>
-        <span>Save to local <code>.env</code> (remember across restarts; gitignored)</span>
-      </label>
-
-      <label class="check-item">
-        <input id="set-clear-key" type="checkbox">
-        <span>Clear active API key</span>
-      </label>
+      <div class="stack-xs">
+        <label class="check-item">
+          <input id="set-persist-env" type="checkbox" checked>
+          <span>Save to local <code>.env</code> (persists across restarts; gitignored)</span>
+        </label>
+        <label class="check-item">
+          <input id="set-clear-key" type="checkbox">
+          <span>Clear active API key</span>
+        </label>
+      </div>
 
       <div class="form-actions">
         <button type="submit" id="settings-save-btn" class="btn btn-primary">Save Settings</button>
-        <span id="settings-status" class="muted mono"></span>
+        <span id="settings-status" class="muted"></span>
       </div>
     </form>
   </dialog>
